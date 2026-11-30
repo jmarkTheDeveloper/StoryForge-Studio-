@@ -13,15 +13,39 @@ import type { PresenterSpec, StoryCompositionProps, StoryPlan, StoryScene, WordT
 import { ThreeStage } from "./ThreeStage";
 
 export const StoryComposition: React.FC<StoryCompositionProps> = ({ plan, timings }) => {
-  const { fps } = useVideoConfig();
+  const { fps, width, height } = useVideoConfig();
   const globalFrame = useCurrentFrame();
 
-  const totalFrames = plan.scenes.reduce(
-    (acc, s) => acc + Math.max(15, Math.round((s.duration_sec || 5) * fps)),
-    0
-  );
+  const ranges = plan.scenes.reduce<Array<{ from: number; dur: number }>>((acc, s) => {
+    const prevEnd = acc.length > 0 ? acc[acc.length - 1].from + acc[acc.length - 1].dur : 0;
+    const dur = Math.max(15, Math.round((s.duration_sec || 5) * fps));
+    acc.push({ from: prevEnd, dur });
+    return acc;
+  }, []);
 
-  let frameCursor = 0;
+  const totalFrames = ranges.reduce((acc, r) => acc + r.dur, 0);
+  let activeIdx = ranges.findIndex((r) => globalFrame >= r.from && globalFrame < r.from + r.dur);
+  if (activeIdx === -1) activeIdx = Math.max(0, plan.scenes.length - 1);
+
+  const activeScene = plan.scenes[activeIdx];
+  const activeRange = ranges[activeIdx] || { from: 0, dur: 150 };
+  const localFrame = Math.max(0, globalFrame - activeRange.from);
+  const words = timings[activeIdx]?.words ?? [];
+  const isLandscape = plan.aspect_ratio === "16:9";
+  const useThree =
+    plan.style === "three_25d" ||
+    plan.style === "hybrid" ||
+    (activeScene?.props_3d?.length ?? 0) > 0;
+
+  const isBrowserPreview =
+    typeof window !== "undefined" &&
+    (window.location.port === "8000" || window.location.port === "5173");
+
+  // Crisp ClipVault-style 6-frame exposure flash transition on scene/topic cuts (no WebGL glitch)
+  const transitionFlash =
+    activeIdx > 0 && localFrame < 6
+      ? interpolate(localFrame, [0, 5], [0.34, 0], { extrapolateRight: "clamp" })
+      : 0;
 
   return (
     <AbsoluteFill
@@ -31,31 +55,61 @@ export const StoryComposition: React.FC<StoryCompositionProps> = ({ plan, timing
         fontFamily: "'Inter', system-ui, -apple-system, sans-serif",
       }}
     >
-      {plan.scenes.map((scene, idx) => {
-        const durFrames = Math.max(15, Math.round((scene.duration_sec || 5) * fps));
-        const from = frameCursor;
-        frameCursor += durFrames;
-        const words = timings[idx]?.words ?? [];
-        const audioUrl = timings[idx]?.audio_url;
-        const isBrowserPreview =
-          typeof window !== "undefined" &&
-          (window.location.port === "8000" || window.location.port === "5173");
+      {/* Audio tracks stay sequenced independently */}
+      {isBrowserPreview &&
+        plan.scenes.map((scene, idx) => {
+          const audioUrl = timings[idx]?.audio_url;
+          if (!audioUrl) return null;
+          return (
+            <Sequence
+              key={`audio-${scene.id || idx}`}
+              from={ranges[idx].from}
+              durationInFrames={ranges[idx].dur}
+            >
+              <Audio src={audioUrl} />
+            </Sequence>
+          );
+        })}
 
-        return (
-          <Sequence key={scene.id || idx} from={from} durationInFrames={durFrames}>
-            {isBrowserPreview && audioUrl && <Audio src={audioUrl} />}
-            <SceneView
-              scene={scene}
-              sceneIndex={idx}
-              palette={plan.palette}
-              words={words}
-              durFrames={durFrames}
-              isLandscape={plan.aspect_ratio === "16:9"}
-              useThree={plan.style === "three_25d" || (scene.props_3d?.length ?? 0) > 0}
-            />
-          </Sequence>
-        );
-      })}
+      {/* Single Persistent 3D Stage (never unmounts between scenes -> zero WebGL blank flash!) */}
+      {activeScene && useThree && (
+        <ThreeStage
+          scene={activeScene}
+          sceneIndex={activeIdx}
+          localFrame={localFrame}
+          words={words}
+          durFrames={activeRange.dur}
+          width={width}
+          height={height}
+          bgColor={activeScene.background || plan.palette?.bg || "#101622"}
+          accentColor={plan.palette?.accent || "#F4C430"}
+        />
+      )}
+
+      {/* Active Scene HUD & Optional 2D SVG Layer */}
+      {activeScene && (
+        <SceneOverlay
+          scene={activeScene}
+          localFrame={localFrame}
+          palette={plan.palette}
+          words={words}
+          durFrames={activeRange.dur}
+          isLandscape={isLandscape}
+          useThree={useThree}
+        />
+      )}
+
+      {/* Soft 6-frame exposure transition veil on topic/scene cuts */}
+      {transitionFlash > 0 && (
+        <AbsoluteFill
+          style={{
+            backgroundColor: "#FFFBEB",
+            opacity: transitionFlash,
+            pointerEvents: "none",
+            zIndex: 4,
+          }}
+        />
+      )}
 
       {/* Minimal top progress bar */}
       <div
@@ -66,23 +120,24 @@ export const StoryComposition: React.FC<StoryCompositionProps> = ({ plan, timing
           height: 6,
           width: `${Math.min(100, (globalFrame / Math.max(1, totalFrames)) * 100)}%`,
           backgroundColor: plan.palette?.accent || "#F4C430",
+          zIndex: 5,
         }}
       />
     </AbsoluteFill>
   );
 };
 
-const SceneView: React.FC<{
+const SceneOverlay: React.FC<{
   scene: StoryScene;
-  sceneIndex: number;
+  localFrame: number;
   palette: StoryPlan["palette"];
   words: WordTiming[];
   durFrames: number;
   isLandscape: boolean;
   useThree: boolean;
-}> = ({ scene, sceneIndex, palette, words, durFrames, isLandscape, useThree }) => {
-  const frame = useCurrentFrame();
-  const { fps, width, height } = useVideoConfig();
+}> = ({ scene, localFrame, palette, words, durFrames, isLandscape, useThree }) => {
+  const frame = localFrame;
+  const { fps } = useVideoConfig();
 
   const enter = spring({ frame, fps, config: { damping: 15, stiffness: 110 } });
   const cameraScale =
@@ -96,26 +151,15 @@ const SceneView: React.FC<{
   return (
     <AbsoluteFill
       style={{
-        backgroundColor: scene.background || palette?.bg || "#101622",
+        backgroundColor: useThree ? "transparent" : scene.background || palette?.bg || "#101622",
         padding: isLandscape ? "44px 64px 120px" : "76px 56px 170px",
         display: "flex",
         flexDirection: "column",
         justifyContent: "space-between",
         transform: `scale(${cameraScale})`,
+        zIndex: 2,
       }}
     >
-      {useThree && (
-        <ThreeStage
-          scene={scene}
-          sceneIndex={sceneIndex}
-          words={words}
-          durFrames={durFrames}
-          width={width}
-          height={height}
-          bgColor={scene.background || palette?.bg || "#101622"}
-          accentColor={palette?.accent || "#F4C430"}
-        />
-      )}
       {/* Top heading with high-contrast pill for bright daytime sky */}
       <div
         style={{

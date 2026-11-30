@@ -16,6 +16,7 @@ import { Plant3D, SceneProp3D } from "./props3d";
 interface ThreeStageProps {
   scene: StoryScene;
   sceneIndex: number;
+  localFrame: number;
   words: WordTiming[];
   durFrames: number;
   width: number;
@@ -25,21 +26,19 @@ interface ThreeStageProps {
 }
 
 /**
- * True 3D/2.5D animated stage:
- * - Distinct per-beat 3D camera choreography (dolly, orbit, crane, arc) with real parallax
- * - Sculpted 3D rolling hill ridges + sunlit meadow + foreground foliage near the camera lens
- * - Grounded multi-part 3D props (Plant3D, SunBeams3D, WaterFlow3D, Molecule3D) — ZERO 2D label pills
- * - Story-driven character acting (walk-in, look-up, crouch/inspect, explain, celebrate)
+ * Single persistent 3D/2.5D Three.js stage:
+ * Never unmounts across scene cuts (eliminates WebGL blank-frame flashes).
  */
 export const ThreeStage: React.FC<ThreeStageProps> = ({
   scene,
   sceneIndex,
+  localFrame,
   words,
   durFrames,
   width,
   height,
 }) => {
-  const frame = useCurrentFrame();
+  const frame = localFrame;
   const { fps } = useVideoConfig();
 
   const cutFrame = useMemo(() => {

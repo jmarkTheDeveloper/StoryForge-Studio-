@@ -74,6 +74,10 @@ class WebStudioService:
             res = await provider.synthesize_scene(f"scene_{idx:02d}", narration, audio_dir)
             d = res.to_dict()
             d["audio_url"] = f"/media/studio/{project_dir.name}/audio/{res.audio_path.name}"
+            # Speech-safe duration sync so scene transitions never cut mid-word
+            if res.words:
+                speech_sec = (res.words[-1].end_ms / 1000.0) + 0.35
+                scene["duration_sec"] = round(max(2.5, min(18.0, speech_sec)), 2)
             timings.append(d)
         return timings
 

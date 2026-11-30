@@ -21,7 +21,7 @@ impl<'a> StoryPipeline<'a> {
         std::fs::create_dir_all(out_dir)?;
 
         println!("[1/4] Directing storyboard...");
-        let sb: Storyboard = self.director.direct()?;
+        let mut sb: Storyboard = self.director.direct()?;
 
         let sb_path = out_dir.join("storyboard.json");
         std::fs::write(&sb_path, serde_json::to_string_pretty(&sb)?)?;
@@ -30,7 +30,18 @@ impl<'a> StoryPipeline<'a> {
         let audio_tracks = match self.tts {
             Some(engine) => {
                 println!("[3/4] Synthesizing narration & word timings...");
-                engine.synthesize(&sb, &sb_path, &out_dir.join("audio"))?
+                let tracks = engine.synthesize(&sb, &sb_path, &out_dir.join("audio"))?;
+                // Speech-safe boundary sync (inspired by ClipVault): fit each scene duration
+                // to its spoken narration end + 0.35s breathing room so cuts never clip words.
+                for track in &tracks {
+                    if let Some(last_word) = track.words.last() {
+                        if let Some(sc) = sb.scenes.get_mut(track.scene_index) {
+                            let speech_sec = (last_word.end_ms as f32 / 1000.0) + 0.35;
+                            sc.duration_sec = speech_sec.clamp(2.5, 18.0);
+                        }
+                    }
+                }
+                tracks
             }
             None => {
                 println!("[3/4] Skipping TTS (--no-tts).");

@@ -125,6 +125,9 @@ impl VideoEncoder for FfmpegEncoder {
         };
 
         let mut global_frame = 0usize;
+        let mut prev_scene_last_frame: Option<image::RgbaImage> = None;
+        let xfade_frames = 6usize;
+
         for (scene_idx, scene) in sb.scenes.iter().enumerate() {
             let scene_frames = (scene.duration_sec.max(0.5) * fps as f32).round() as usize;
             let words = audio_tracks
@@ -132,6 +135,8 @@ impl VideoEncoder for FfmpegEncoder {
                 .find(|a| a.scene_index == scene_idx)
                 .map(|a| a.words.as_slice())
                 .unwrap_or(&[]);
+
+            let mut last_img_of_scene: Option<image::RgbaImage> = None;
 
             for f in 0..scene_frames {
                 let local_t = if scene_frames <= 1 {
@@ -146,7 +151,7 @@ impl VideoEncoder for FfmpegEncoder {
                 };
                 let scene_elapsed_ms = ((f as f32 / fps as f32) * 1000.0).round() as u64;
 
-                let img = renderer.render_frame(
+                let mut img = renderer.render_frame(
                     sb,
                     scene,
                     local_t,
@@ -154,6 +159,14 @@ impl VideoEncoder for FfmpegEncoder {
                     scene_elapsed_ms,
                     words,
                 );
+
+                // Smooth 6-frame crossfade across scene/topic transitions (no harsh snap)
+                if f < xfade_frames {
+                    if let Some(ref prev) = prev_scene_last_frame {
+                        let alpha = (f as f32 + 1.0) / (xfade_frames as f32 + 1.0);
+                        blend_rgba_in_place(&mut img, prev, alpha);
+                    }
+                }
 
                 if save_frames || ffmpeg_bin.is_none() {
                     let png_path = frames_dir.join(format!("frame_{global_frame:05}.png"));
@@ -165,8 +178,13 @@ impl VideoEncoder for FfmpegEncoder {
                         stdin.write_all(img.as_raw())?;
                     }
                 }
+
+                if f + 1 == scene_frames {
+                    last_img_of_scene = Some(img);
+                }
                 global_frame += 1;
             }
+            prev_scene_last_frame = last_img_of_scene;
         }
 
         if let Some(mut proc) = child {
@@ -179,5 +197,12 @@ impl VideoEncoder for FfmpegEncoder {
         } else {
             Ok(None)
         }
+    }
+}
+
+fn blend_rgba_in_place(curr: &mut image::RgbaImage, prev: &image::RgbaImage, alpha: f32) {
+    let inv = 1.0 - alpha;
+    for (c, p) in curr.as_mut().iter_mut().zip(prev.as_raw().iter()) {
+        *c = ((*c as f32) * alpha + (*p as f32) * inv).round() as u8;
     }
 }
