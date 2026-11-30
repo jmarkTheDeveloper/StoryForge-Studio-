@@ -13,67 +13,97 @@ from python.config import get_gemini_api_key
 
 class CodeGenDirector:
     """
-    Claude-Edit style Code-Generation Agent (inspired by webturtles18/ai-video-generator):
-    Generates bespoke Remotion + Three.js/SVG TypeScript code specifically for the user's prompt,
-    then runs a `tsc --noEmit` validation + self-repair loop so any custom props/scenes
-    (magnets, saws, compass needles, vintage workshops, etc.) actually render cleanly.
+    Hybrid Pro Code-Generation Agent:
+    Uses Gemini to write bespoke Remotion TSX that composes real AI-illustrated
+    scene artwork (`sceneImages[activeIdx]`) with our studio-grade `./MotionKit`
+    component library (2.5D Ken Burns parallax, kinetic headers, glowing callouts,
+    animated flow diagrams, ambient particles, exposure transitions, karaoke captions),
+    validated with `tsc --noEmit` + automatic self-repair.
     """
 
-    SYSTEM_PROMPT = """You are a senior Remotion + React + SVG/Canvas/Three.js motion graphics engineer.
-Given ANY user video prompt, output ONLY valid JSON with two fields:
+    SYSTEM_PROMPT = """You are a senior motion-graphics director building viral Vox / Kurzgesagt / RicksClips Remotion videos.
+Given ANY user prompt, output ONLY valid JSON with these exact fields:
 {
-  "title": "Short video title",
+  "title": "Short punchy video title",
   "aspect_ratio": "9:16" | "16:9",
   "fps": 30,
   "scenes": [
-    { "id": "s1", "duration_sec": 6.0, "narration": "Exact spoken narration for this beat." }
+    {
+      "id": "s1",
+      "beat": "HOOK" | "SETUP" | "MECHANISM" | "TWIST" | "PAYOFF",
+      "heading": "Short 2-5 word punchy headline",
+      "duration_sec": 6.0,
+      "narration": "Exact punchy spoken narration for this beat (12-22 words).",
+      "image_prompt": "Detailed visual scene description for an AI illustrator (subject, lighting, angle, environment, mood, concrete physical props — NO text in the image)."
+    }
   ],
   "tsx_code": "Full valid TypeScript React component code"
 }
 
 STRICT RULES FOR `tsx_code`:
-1. Export a React component named `CustomGeneratedScene`:
-   `export const CustomGeneratedScene: React.FC<{ timings?: Array<{ words: Array<{ word: string; start_ms: number; end_ms: number }> }> }> = ({ timings = [] }) => { ... };`
-2. Import ONLY from `"react"` and `"remotion"` (`AbsoluteFill`, `interpolate`, `spring`, `useCurrentFrame`, `useVideoConfig`).
-   DO NOT import external packages, CSS files, or local images that do not exist.
-3. Build RICH, CUSTOM, BESPOKE visual artwork directly matching EVERY detail of the user's prompt using detailed layered `<svg>` vector illustrations (with `<defs>` linear/radial gradients, soft drop shadows, wood grain, metallic shading, animated camera zoom/pan via `interpolate`, `spring` motion, animated props, articulated characters, and kinetic particle/field-line effects!).
-4. Compute `totalFrames` and active scene index from `useCurrentFrame()` and `fps` so every beat transitions smoothly with a subtle crossfade/flash, and render a crisp synced karaoke subtitle bar at the bottom using `timings[activeSceneIdx]?.words`.
-5. Zero TypeScript errors under strict mode (`tsconfig.json` strict: true). Type every parameter explicitly!
-6. Output raw JSON only, no markdown fences."""
+1. Export `CustomGeneratedScene`:
+   `export const CustomGeneratedScene: React.FC<HybridSceneProps> = ({ timings = [], sceneImages = [], sceneDurations = [] }) => { ... };`
+2. Import ONLY from `"react"`, `"remotion"`, and `"./MotionKit"`:
+   `import { AbsoluteFill, useVideoConfig } from "remotion";`
+   `import { AnimatedFlowDiagram, CalloutBadge, IllustratedSceneBackdrop, KaraokeSubtitleBar, KineticHeader, ParticleField, SceneTransitionVeil, useSceneClock, type HybridSceneProps } from "./MotionKit";`
+3. Use `const { activeIdx, localFrame, activeDurFrames } = useSceneClock(sceneDurations.length ? sceneDurations : [6, 6, 6, 6, 6], fps);`
+4. NEVER hand-draw crude stickmen or ugly primitive SVG characters! Instead, for EVERY scene compose:
+   - `<IllustratedSceneBackdrop imageUrl={sceneImages[activeIdx]} localFrame={localFrame} durFrames={activeDurFrames} cameraMove={...} gradientFallback={[...]} />` (vary `cameraMove` across `"zoom_in"`, `"pan_right"`, `"zoom_out"`, `"pan_left"`)
+   - `<ParticleField localFrame={localFrame} color={...} direction={...} count={16} />`
+   - `<KineticHeader beat={...} title={...} localFrame={localFrame} accent={...} />`
+   - Topic-specific `<CalloutBadge ... />` (1-2 per scene with concise labels & sublabels positioned cleanly between y="38%" and y="62%") OR `<AnimatedFlowDiagram steps={[...]} localFrame={localFrame} durFrames={activeDurFrames} accent={...} />` on mechanism/process beats!
+   - `<KaraokeSubtitleBar words={timings[activeIdx]?.words || []} localFrame={localFrame} accent={...} />`
+   - `<SceneTransitionVeil activeIdx={activeIdx} localFrame={localFrame} />`
+5. Pick a cohesive, vibrant accent color palette matching the topic (e.g. amber/cyan for magnets, emerald/gold for photosynthesis, crimson/cyan for white blood cells).
+6. Zero TypeScript errors under strict mode (`tsconfig.json` strict: true). Type every variable/array explicitly!
+7. Output raw JSON only, no markdown fences."""
 
-    def __init__(self, studio_dir: Path, model: str = "gemini-3.5-flash-lite") -> None:
+    def __init__(
+        self,
+        studio_dir: Path,
+        models: tuple[str, ...] = ("gemini-3.5-flash", "gemini-3.5-flash-lite"),
+    ) -> None:
         self.studio_dir = studio_dir
-        self.model = model
+        self.models = models
         self.target_tsx = studio_dir / "src" / "remotion" / "CustomGeneratedScene.tsx"
 
     def _call_gemini(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
         api_key = get_gemini_api_key()
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self.model}:generateContent?key={api_key}"
-        )
-        payload = {
-            "systemInstruction": {"parts": [{"text": self.SYSTEM_PROMPT}]},
-            "contents": messages,
-            "generationConfig": {
-                "temperature": 0.65,
-                "responseMimeType": "application/json",
-            },
-        }
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        raw = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-        if raw.startswith("```"):
-            raw = raw.strip("`")
-            if raw.startswith("json"):
-                raw = raw[4:].strip()
-        return json.loads(raw)
+        last_exc: Exception | None = None
+
+        for model in self.models:
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{model}:generateContent?key={api_key}"
+            )
+            payload = {
+                "systemInstruction": {"parts": [{"text": self.SYSTEM_PROMPT}]},
+                "contents": messages,
+                "generationConfig": {
+                    "temperature": 0.65,
+                    "responseMimeType": "application/json",
+                },
+            }
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=75) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                raw = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                if raw.startswith("```"):
+                    raw = raw.strip("`")
+                    if raw.startswith("json"):
+                        raw = raw[4:].strip()
+                return json.loads(raw)
+            except Exception as exc:
+                print(f"[CodeGenDirector] model {model} failed: {exc}", flush=True)
+                last_exc = exc
+
+        raise RuntimeError(f"All Gemini CodeGen models failed: {last_exc}")
 
     def _typecheck(self) -> tuple[bool, str]:
         npx_bin = "npx.cmd" if os.name == "nt" else "npx"
@@ -93,8 +123,8 @@ STRICT RULES FOR `tsx_code`:
                 "parts": [
                     {
                         "text": (
-                            "Write a bespoke, richly illustrated Remotion TSX composition and narration script "
-                            "for this exact prompt:\n\n" + prompt
+                            "Create a high-craft 5-scene Hybrid Pro Remotion video (with rich `image_prompt` "
+                            "for each scene and clean `./MotionKit` TSX composition) for:\n\n" + prompt
                         )
                     }
                 ],

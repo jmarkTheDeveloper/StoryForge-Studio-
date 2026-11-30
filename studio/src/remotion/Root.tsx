@@ -67,7 +67,13 @@ export const RemotionRoot: React.FC = () => {
         width={1080}
         height={1920}
         defaultProps={
-          { timings: [], durationInFrames: 300, aspect_ratio: "9:16" } as Record<string, unknown>
+          {
+            timings: [],
+            sceneImages: [],
+            sceneDurations: [],
+            durationInFrames: 300,
+            aspect_ratio: "9:16",
+          } as Record<string, unknown>
         }
         calculateMetadata={({ props }) => {
           const typed = props as { aspect_ratio?: string; durationInFrames?: number };

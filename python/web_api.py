@@ -20,6 +20,7 @@ from python.codegen_director import CodeGenDirector
 from python.config import is_veo_enabled
 from python.director import GeminiWebDirector
 from python.edge_tts_provider import EdgeTTSProvider
+from python.image_generator import SceneIllustrationProvider
 from python.prompt_refiner import PromptRefiner
 from python.sfx import ProceduralSfxGenerator
 from python.veo_provider import VeoVideoProvider
@@ -473,21 +474,38 @@ async def create_hybrid(
         slug = service._slugify(plan.get("title", "hybrid_story")) + f"_{int(time.time())}"
         project_dir = service.output_dir / slug
         project_dir.mkdir(parents=True, exist_ok=True)
-        timings = await service.synthesize_with_timings(plan, project_dir, voice)
-        engines_used.append("edge_tts")
+
+        # Run Edge-TTS voiceover + Parallel Cloud Flux Illustrations simultaneously!
+        aspect_ratio = plan.get("aspect_ratio", "9:16")
+        illustrator = SceneIllustrationProvider()
+        timings, scene_images = await asyncio.gather(
+            service.synthesize_with_timings(plan, project_dir, voice),
+            asyncio.to_thread(
+                illustrator.generate_for_scenes,
+                plan.get("scenes", []),
+                project_dir,
+                aspect_ratio,
+            ),
+        )
+        engines_used.extend(["flux_illustrations", "edge_tts"])
+
+        # Attach generated image URLs back onto the plan scenes for the UI
+        for idx, sc in enumerate(plan.get("scenes", [])):
+            if idx < len(scene_images) and scene_images[idx]:
+                sc["image_url"] = scene_images[idx]
 
         fps = int(plan.get("fps", 30))
-        total_frames = sum(
-            max(30, int(round(float(s.get("duration_sec", 5.0)) * fps)))
-            for s in plan.get("scenes", [])
-        )
+        scene_durations = [float(s.get("duration_sec", 5.0)) for s in plan.get("scenes", [])]
+        total_frames = sum(max(30, int(round(d * fps))) for d in scene_durations)
         props_path = project_dir / "custom_props.json"
         props_path.write_text(
             json.dumps(
                 {
                     "timings": timings,
+                    "sceneImages": scene_images,
+                    "sceneDurations": scene_durations,
                     "durationInFrames": max(90, total_frames),
-                    "aspect_ratio": plan.get("aspect_ratio", "9:16"),
+                    "aspect_ratio": aspect_ratio,
                 },
                 indent=2,
             ),
