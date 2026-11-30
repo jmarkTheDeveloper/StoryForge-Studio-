@@ -1,5 +1,6 @@
 import React from "react";
 import { Composition } from "remotion";
+import { CustomGeneratedScene, type CustomSceneProps } from "./CustomGeneratedScene";
 import { StoryComposition } from "./StoryComposition";
 import type { StoryCompositionProps } from "./types";
 
@@ -33,28 +34,52 @@ const defaultProps: StoryCompositionProps = {
 
 export const RemotionRoot: React.FC = () => {
   return (
-    <Composition
-      id="StoryComposition"
-      component={StoryComposition}
-      durationInFrames={150}
-      fps={30}
-      width={1920}
-      height={1080}
-      defaultProps={defaultProps}
-      calculateMetadata={({ props }) => {
-        const fps = props.plan.fps || 30;
-        const isLandscape = props.plan.aspect_ratio === "16:9";
-        const totalFrames = props.plan.scenes.reduce(
-          (acc, s) => acc + Math.max(15, Math.round((s.duration_sec || 5) * fps)),
-          0
-        );
-        return {
-          durationInFrames: Math.max(30, totalFrames),
-          fps,
-          width: isLandscape ? 1920 : 1080,
-          height: isLandscape ? 1080 : 1920,
-        };
-      }}
-    />
+    <>
+      <Composition
+        id="StoryComposition"
+        component={StoryComposition as unknown as React.FC<Record<string, unknown>>}
+        durationInFrames={150}
+        fps={30}
+        width={1920}
+        height={1080}
+        defaultProps={defaultProps as unknown as Record<string, unknown>}
+        calculateMetadata={({ props }) => {
+          const typed = props as unknown as StoryCompositionProps;
+          const fps = typed.plan?.fps || 30;
+          const isLandscape = typed.plan?.aspect_ratio === "16:9";
+          const totalFrames = (typed.plan?.scenes || []).reduce(
+            (acc, s) => acc + Math.max(15, Math.round((s.duration_sec || 5) * fps)),
+            0
+          );
+          return {
+            durationInFrames: Math.max(30, totalFrames),
+            fps,
+            width: isLandscape ? 1920 : 1080,
+            height: isLandscape ? 1080 : 1920,
+          };
+        }}
+      />
+      <Composition
+        id="CustomStoryComposition"
+        component={CustomGeneratedScene as unknown as React.FC<Record<string, unknown>>}
+        durationInFrames={300}
+        fps={30}
+        width={1080}
+        height={1920}
+        defaultProps={
+          { timings: [], durationInFrames: 300, aspect_ratio: "9:16" } as Record<string, unknown>
+        }
+        calculateMetadata={({ props }) => {
+          const typed = props as unknown as CustomSceneProps;
+          const isLandscape = typed.aspect_ratio === "16:9";
+          return {
+            durationInFrames: Math.max(60, Number(typed.durationInFrames) || 300),
+            fps: 30,
+            width: isLandscape ? 1920 : 1080,
+            height: isLandscape ? 1080 : 1920,
+          };
+        }}
+      />
+    </>
   );
 };

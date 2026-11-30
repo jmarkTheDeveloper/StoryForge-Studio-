@@ -32,7 +32,7 @@ const PRESETS = [
 
 export function App() {
   const [tab, setTab] = useState<"studio" | "library">("studio");
-  const [agentMode, setAgentMode] = useState<"director" | "chat">("director");
+  const [agentMode, setAgentMode] = useState<"director" | "codegen" | "veo">("codegen");
   const [prompt, setPrompt] = useState("");
   const [voice] = useState("en-US-AndrewNeural");
   const [refFile, setRefFile] = useState<File | null>(null);
@@ -77,15 +77,40 @@ export function App() {
     setLoadingPlan(true);
     setError(null);
     setRenderedUrl(null);
-    setStatusMsg("Directing storyboard & synthesizing neural voiceover...");
 
     try {
       const form = new FormData();
       form.append("prompt", prompt.trim());
+      form.append("voice", voice);
+
+      if (agentMode === "codegen") {
+        setStatusMsg("Writing bespoke Remotion TSX code, typechecking, & rendering MP4...");
+        const res = await fetch("/api/generate-codegen", { method: "POST", body: form });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Code-Gen render failed");
+        setPlan(data.plan);
+        setTimings([]);
+        setRenderedUrl(data.project_mp4);
+        setStatusMsg(`Saved bespoke Code-Gen video -> ${data.ai_videos_path}`);
+        refreshLibrary();
+        return;
+      }
+
+      if (agentMode === "veo") {
+        setStatusMsg("Generating video in Google Cloud via Gemini Veo (zero local GPU)...");
+        const res = await fetch("/api/generate-veo", { method: "POST", body: form });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Gemini Veo failed");
+        setRenderedUrl(data.project_mp4);
+        setStatusMsg(`Saved Veo video -> ${data.ai_videos_path}`);
+        refreshLibrary();
+        return;
+      }
+
+      setStatusMsg("Directing storyboard & synthesizing neural voiceover...");
       form.append("style", "auto");
       form.append("duration_sec", "0");
       form.append("aspect_ratio", "auto");
-      form.append("voice", voice);
       if (refFile) {
         form.append("reference", refFile);
       }
@@ -180,13 +205,13 @@ export function App() {
         <div>
           <div className="nav-section-label">AGENTS</div>
           <button
-            className={`nav-btn ${agentMode === "chat" ? "active" : ""}`}
+            className={`nav-btn ${agentMode === "codegen" ? "active" : ""}`}
             onClick={() => {
               setTab("studio");
-              setAgentMode("chat");
+              setAgentMode("codegen");
             }}
           >
-            <Sparkles size={15} /> Chat Mode
+            <Sparkles size={15} /> Code-Gen (Claude Style)
           </button>
           <button
             className={`nav-btn ${agentMode === "director" ? "active" : ""}`}
@@ -196,6 +221,15 @@ export function App() {
             }}
           >
             <Clapperboard size={15} /> Director Mode
+          </button>
+          <button
+            className={`nav-btn ${agentMode === "veo" ? "active" : ""}`}
+            onClick={() => {
+              setTab("studio");
+              setAgentMode("veo");
+            }}
+          >
+            <Video size={15} /> Gemini Veo
           </button>
         </div>
 
@@ -337,16 +371,22 @@ export function App() {
 
               <div className="mode-pills">
                 <button
+                  className={`mode-pill ${agentMode === "codegen" ? "active" : ""}`}
+                  onClick={() => setAgentMode("codegen")}
+                >
+                  Code-Gen (Claude Style)
+                </button>
+                <button
                   className={`mode-pill ${agentMode === "director" ? "active" : ""}`}
                   onClick={() => setAgentMode("director")}
                 >
                   Director Mode
                 </button>
                 <button
-                  className={`mode-pill ${agentMode === "chat" ? "active" : ""}`}
-                  onClick={() => setAgentMode("chat")}
+                  className={`mode-pill ${agentMode === "veo" ? "active" : ""}`}
+                  onClick={() => setAgentMode("veo")}
                 >
-                  Story Script
+                  Gemini Veo
                 </button>
               </div>
 

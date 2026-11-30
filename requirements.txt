@@ -1,2 +1,7 @@
 edge-tts>=7.0.0
 imageio-ffmpeg>=0.6.0
+fastapi>=0.115.0
+uvicorn>=0.32.0
+python-multipart>=0.0.12
+auto-editor>=24.0.0
+google-genai>=1.0.0

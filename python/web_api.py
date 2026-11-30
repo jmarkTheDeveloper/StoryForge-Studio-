@@ -16,9 +16,11 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from python.codegen_director import CodeGenDirector
 from python.director import GeminiWebDirector
 from python.edge_tts_provider import EdgeTTSProvider
 from python.sfx import ProceduralSfxGenerator
+from python.veo_provider import VeoVideoProvider
 
 
 class RenderPlanRequest(BaseModel):
@@ -393,6 +395,112 @@ def render_plan(req: RenderPlanRequest) -> dict[str, Any]:
     )
     result = service.render_remotion_and_mix(req.plan, timings, project_dir)
     return {"plan": req.plan, "timings": timings, "engine": "remotion", **result}
+
+
+@app.post("/api/generate-codegen")
+async def generate_codegen(
+    prompt: str = Form(...),
+    voice: str = Form("en-US-AndrewNeural"),
+) -> dict[str, Any]:
+    """Claude-Edit style: Gemini writes bespoke Remotion TSX code + tsc self-repair -> MP4."""
+    director = CodeGenDirector(service.studio_dir)
+    try:
+        plan = director.generate_and_verify(prompt)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    slug = service._slugify(plan.get("title", "custom_story")) + f"_{int(time.time())}"
+    project_dir = service.output_dir / slug
+    project_dir.mkdir(parents=True, exist_ok=True)
+    timings = await service.synthesize_with_timings(plan, project_dir, voice)
+
+    fps = int(plan.get("fps", 30))
+    total_frames = sum(
+        max(30, int(round(float(s.get("duration_sec", 5.0)) * fps)))
+        for s in plan.get("scenes", [])
+    )
+    props_path = project_dir / "custom_props.json"
+    props_path.write_text(
+        json.dumps(
+            {
+                "timings": timings,
+                "durationInFrames": max(90, total_frames),
+                "aspect_ratio": plan.get("aspect_ratio", "9:16"),
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    silent_mp4 = project_dir / "silent.mp4"
+    final_mp4 = project_dir / "output.mp4"
+    npx_bin = "npx.cmd" if os.name == "nt" else "npx"
+    concurrency = service._detect_fast_concurrency()
+
+    cmd = [
+        npx_bin,
+        "remotion",
+        "render",
+        "src/remotion/index.ts",
+        "CustomStoryComposition",
+        str(silent_mp4.resolve()),
+        "--props",
+        str(props_path.resolve()),
+        "--hardware-acceleration=if-possible",
+        "--image-format=jpeg",
+        "--jpeg-quality=85",
+        "--x264-preset=veryfast",
+        "--crf=21",
+        f"--concurrency={concurrency}",
+        "--overwrite",
+    ]
+    res = subprocess.run(cmd, cwd=str(service.studio_dir), capture_output=True, text=True)
+    if res.returncode != 0:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Custom Remotion render failed:\n{res.stderr[-1200:]}\n{res.stdout[-600:]}",
+        )
+
+    service._mix_audio_with_ffmpeg(plan, timings, silent_mp4, final_mp4)
+    dest = service.ai_videos_dir / f"{service._slugify(plan.get('title', 'custom'))}_{int(time.time())}.mp4"
+    shutil.copy2(final_mp4, dest)
+
+    return {
+        "plan": plan,
+        "engine": "codegen_tsx",
+        "project_mp4": f"/media/studio/{project_dir.name}/output.mp4",
+        "ai_videos_path": str(dest),
+    }
+
+
+@app.post("/api/generate-veo")
+async def generate_veo(
+    prompt: str = Form(...),
+    voice: str = Form("en-US-AndrewNeural"),
+) -> dict[str, Any]:
+    """Cloud AI video generation via Google Veo (zero local GPU needed)."""
+    slug = f"veo_{int(time.time())}"
+    project_dir = service.output_dir / slug
+    project_dir.mkdir(parents=True, exist_ok=True)
+    raw_mp4 = project_dir / "veo_raw.mp4"
+    aspect = "16:9" if "16:9" in prompt or "landscape" in prompt.lower() else "9:16"
+
+    veo = VeoVideoProvider()
+    try:
+        veo.generate_clip(prompt=prompt, output_mp4=raw_mp4, aspect_ratio=aspect)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Gemini Veo API error (requires Veo-enabled API key): {exc}",
+        )
+
+    dest = service.ai_videos_dir / f"{slug}.mp4"
+    shutil.copy2(raw_mp4, dest)
+    return {
+        "engine": "gemini_veo",
+        "project_mp4": f"/media/studio/{project_dir.name}/veo_raw.mp4",
+        "ai_videos_path": str(dest),
+    }
 
 
 @app.get("/api/health")
