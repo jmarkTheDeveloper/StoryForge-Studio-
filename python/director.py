@@ -39,14 +39,16 @@ Output ONLY valid JSON matching this schema:
       "duration_sec": 6.0,
       "heading": "Short 3-5 word title",
       "narration": "Punchy, conversational English narration (14-24 words). No filler.",
+      "environment": "illustrated_green_garden" | "science_lab" | "forest" | "space_station" | "modern_office",
       "presenter": {
         "enabled": true,
-        "pose": "waving" | "pointing" | "explaining" | "celebrating",
+        "pose": "waving" | "pointing_up" | "pointing_right" | "crouching_inspect" | "explaining" | "celebrating",
         "expression": "happy" | "curious" | "excited"
       },
       "props_3d": [
         { "kind": "plant" | "sun" | "water" | "molecule" | "crystal", "label": "Short Label", "color": "#4ADE80", "position": [1.4, 0.4, 0], "scale": 1.1, "trigger_word": "spoken keyword" }
       ],
+      "camera": { "shot": "wide" | "medium" | "close_up", "movement": "slow_dolly_in" | "pan_right" | "pan_left" | "crane_down" | "orbit_subtle" },
       "trigger_word": "keyword from narration for camera cut",
       "sfx": "whoosh" | "pop" | "chime"
     }

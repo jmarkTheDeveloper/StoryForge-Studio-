@@ -21,6 +21,12 @@ export interface StoryScene {
   subtitle?: string;
   narration: string;
   background?: string;
+  environment?:
+    | "illustrated_green_garden"
+    | "science_lab"
+    | "forest"
+    | "space_station"
+    | "modern_office";
   presenter?: PresenterSpec;
   image_url?: string;
   svg_illustration?: string;

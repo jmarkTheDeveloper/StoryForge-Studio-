@@ -96,6 +96,92 @@ class WebStudioService:
         cores = os.cpu_count() or 4
         return max(2, min(8, cores // 2))
 
+    def render_fast_rust(
+        self, plan: dict[str, Any], voice: str, project_dir: Path
+    ) -> Optional[dict[str, str]]:
+        """Uses the native Rust CartoonDocumentaryRenderer for ~6-12s 1080x1920 MP4 exports."""
+        rust_bin = self.root_dir / "target" / "release" / (
+            "storyforge.exe" if os.name == "nt" else "storyforge"
+        )
+        if not rust_bin.exists():
+            return None
+
+        rust_scenes = []
+        for idx, sc in enumerate(plan.get("scenes", [])):
+            pres = sc.get("presenter") or {}
+            objs = [
+                {
+                    "type": p.get("kind", "molecule"),
+                    "action": "active",
+                    "label": p.get("label"),
+                    "color": p.get("color"),
+                }
+                for p in (sc.get("props_3d") or [])
+            ]
+            cam = sc.get("camera")
+            cam_spec = (
+                cam
+                if isinstance(cam, dict)
+                else {"shot": "medium", "movement": "slow_dolly_in"}
+            )
+            rust_scenes.append(
+                {
+                    "id": sc.get("id") or f"scene_{idx}",
+                    "duration_sec": float(sc.get("duration_sec", 5.0)),
+                    "beat": sc.get("beat"),
+                    "heading": sc.get("heading"),
+                    "narration": sc.get("narration"),
+                    "environment": sc.get("environment") or "illustrated_green_garden",
+                    "character": {
+                        "id": "main_presenter",
+                        "pose": pres.get("pose", "explaining"),
+                        "expression": pres.get("expression", "explaining"),
+                    },
+                    "objects": objs,
+                    "camera": cam_spec,
+                    "trigger_word": sc.get("trigger_word"),
+                }
+            )
+
+        rust_sb = {
+            "title": plan.get("title", "StoryForge Video"),
+            "style": "documentary",
+            "fps": int(plan.get("fps", 30)),
+            "scenes": rust_scenes,
+        }
+        sb_path = project_dir / "rust_storyboard.json"
+        sb_path.write_text(json.dumps(rust_sb, indent=2), encoding="utf-8")
+
+        res = subprocess.run(
+            [
+                str(rust_bin),
+                "render",
+                str(sb_path),
+                "--out",
+                str(project_dir),
+                "--tts",
+                "edge",
+                "--voice",
+                voice,
+            ],
+            cwd=str(self.root_dir),
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"Rust native render failed:\n{res.stderr}\n{res.stdout}")
+
+        final_mp4 = project_dir / "output.mp4"
+        if not final_mp4.exists():
+            return None
+
+        slug = self._slugify(plan.get("title", "story"))
+        dest = self.ai_videos_dir / f"{slug}.mp4"
+        return {
+            "project_mp4": f"/media/studio/{project_dir.name}/output.mp4",
+            "ai_videos_path": str(dest),
+        }
+
     def render_remotion_and_mix(
         self, plan: dict[str, Any], timings: list[dict[str, Any]], project_dir: Path
     ) -> dict[str, str]:
@@ -293,11 +379,16 @@ def render_plan(req: RenderPlanRequest) -> dict[str, Any]:
     project_dir = service.output_dir / slug
     project_dir.mkdir(parents=True, exist_ok=True)
 
+    # Prefer fast native Rust CartoonDocumentaryRenderer (~6-12s) when available
+    fast_result = service.render_fast_rust(req.plan, req.voice, project_dir)
+    if fast_result is not None:
+        return {"plan": req.plan, "timings": [], "engine": "rust_cartoon", **fast_result}
+
     timings = asyncio.run(
         service.synthesize_with_timings(req.plan, project_dir, req.voice)
     )
     result = service.render_remotion_and_mix(req.plan, timings, project_dir)
-    return {"plan": req.plan, "timings": timings, **result}
+    return {"plan": req.plan, "timings": timings, "engine": "remotion", **result}
 
 
 @app.get("/api/health")

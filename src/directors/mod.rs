@@ -6,7 +6,8 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
 use crate::core::storyboard::{
-    Banner, Callout, Element, Scene, StoryStyle, Storyboard, WellSpec,
+    Banner, Callout, CameraSpec, CharacterSpec, Element, EnvironmentKind, Scene, SceneObject,
+    StoryStyle, Storyboard, WellSpec,
 };
 
 /// Trait implemented by all storyboard directors (Gemini AI, JSON file, offline demo).
@@ -21,34 +22,37 @@ pub struct GeminiDirector {
     pub model: String,
 }
 
-const SYSTEM_PROMPT: &str = r##"You are StoryForge Director, an expert short-form vertical video storyboard designer.
-Output ONLY valid JSON matching this exact schema for a 270x480 native 9:16 pixel canvas:
+const SYSTEM_PROMPT: &str = r##"You are StoryForge Director, an expert cartoon documentary & animated explainer director.
+Output ONLY valid JSON matching this schema:
 {
-  "title": "string",
-  "style": "8bit" | "stickman",
+  "title": "Short punchy title",
+  "style": "documentary" | "stickman" | "8bit",
   "fps": 30,
   "scenes": [
     {
-      "id": "string",
-      "duration_sec": 3.5,
-      "background": "#0D1321",
-      "narration": "short spoken sentence",
-      "banner": { "text": "UPPERCASE SHORT", "color": "#FFD166", "scale": 2 } | null,
-      "elements": [
-        // {"kind":"lab_card","x":20,"y":170,"wells":[{"label":"ANTI-A","filled":true,"clumped":true,"highlighted":true}]}
-        // {"kind":"dropper","start_x":45,"end_x":215,"y":95,"drop_color":"#D62828"}
-        // {"kind":"microscope_cells","cell_count":14,"clumped":true,"cell_color":"#E63946","antibody_color":"#4CC9F0"}
-        // {"kind":"stickman","x":135,"y":260,"pose":"idle|pointing|thinking|celebrating|shocked","color":"#F8F9FA","scale":2}
-        // {"kind":"rect","x":20,"y":100,"w":230,"h":120,"color":"#4CC9F0","filled":false}
+      "id": "scene_1",
+      "duration_sec": 6.0,
+      "beat": "HOOK" | "SETUP" | "MECHANISM" | "ANALOGY" | "PAYOFF",
+      "heading": "Short 3-5 word title",
+      "narration": "Engaging spoken narration (14-22 words).",
+      "environment": "illustrated_green_garden" | "science_lab" | "forest" | "space_station" | "modern_office",
+      "character": {
+        "id": "main_presenter",
+        "pose": "waving" | "pointing_up" | "pointing_right" | "crouching_inspect" | "explaining" | "celebrating",
+        "expression": "explaining" | "happy" | "excited"
+      },
+      "objects": [
+        { "type": "sun" | "plant" | "water" | "molecule" | "glucose", "action": "glowing" }
       ],
-      "callouts": [
-        { "text": "SHORT LABEL", "box_x": 20, "box_y": 100, "target_x": 120, "target_y": 210, "start_at": 0.15 }
-      ]
+      "camera": {
+        "shot": "wide" | "medium" | "close_up",
+        "movement": "slow_dolly_in" | "pan_right" | "pan_left" | "crane_down" | "orbit_subtle"
+      },
+      "trigger_word": "keyword from narration"
     }
   ]
 }
-Keep text concise (max 22 chars per callout, max 16 chars per banner) so 8x8 pixel text fits cleanly inside 270px width.
-Create 4 to 6 punchy scenes totaling 15 to 25 seconds."##;
+Create 5 to 7 punchy scenes totaling 30 to 45 seconds. Never start with boring 'Have you ever wondered...' questions."##;
 
 impl StoryDirector for GeminiDirector {
     fn direct(&self) -> Result<Storyboard> {
@@ -131,11 +135,16 @@ impl StoryDirector for FileDirector {
     }
 }
 
-/// Built-in offline 8-bit blood-typing demo director (no API key required).
-pub struct DemoDirector;
+/// Built-in offline demo director (supports both `documentary` and `8bit` styles).
+pub struct DemoDirector {
+    pub style: StoryStyle,
+}
 
 impl StoryDirector for DemoDirector {
     fn direct(&self) -> Result<Storyboard> {
+        if self.style != StoryStyle::EightBit {
+            return Ok(demo_documentary_storyboard());
+        }
         let wells_empty = vec![
             WellSpec { label: "ANTI-A".into(), filled: false, clumped: false, highlighted: false },
             WellSpec { label: "ANTI-B".into(), filled: false, clumped: false, highlighted: false },
@@ -177,6 +186,13 @@ impl StoryDirector for DemoDirector {
                         target_y: 195,
                         start_at: 0.15,
                     }],
+                    beat: None,
+                    heading: None,
+                    environment: None,
+                    character: None,
+                    objects: vec![],
+                    camera: None,
+                    trigger_word: None,
                 },
                 Scene {
                     id: "add_blood".into(),
@@ -201,6 +217,13 @@ impl StoryDirector for DemoDirector {
                         target_y: 235,
                         start_at: 0.1,
                     }],
+                    beat: None,
+                    heading: None,
+                    environment: None,
+                    character: None,
+                    objects: vec![],
+                    camera: None,
+                    trigger_word: None,
                 },
                 Scene {
                     id: "microscopic_clump".into(),
@@ -239,6 +262,13 @@ impl StoryDirector for DemoDirector {
                             start_at: 0.35,
                         },
                     ],
+                    beat: None,
+                    heading: None,
+                    environment: None,
+                    character: None,
+                    objects: vec![],
+                    camera: None,
+                    trigger_word: None,
                 },
                 Scene {
                     id: "result_reveal".into(),
@@ -273,9 +303,140 @@ impl StoryDirector for DemoDirector {
                             start_at: 0.35,
                         },
                     ],
+                    beat: None,
+                    heading: None,
+                    environment: None,
+                    character: None,
+                    objects: vec![],
+                    camera: None,
+                    trigger_word: None,
                 },
             ],
         })
+    }
+}
+
+fn demo_documentary_storyboard() -> Storyboard {
+    let mk_scene = |id: &str,
+                    dur: f32,
+                    beat: &str,
+                    heading: &str,
+                    narration: &str,
+                    env: EnvironmentKind,
+                    pose: &str,
+                    expr: &str,
+                    objects: Vec<SceneObject>,
+                    shot: &str,
+                    movement: &str| Scene {
+        id: id.into(),
+        duration_sec: dur,
+        background: "#60A5FA".into(),
+        beat: Some(beat.into()),
+        heading: Some(heading.into()),
+        narration: Some(narration.into()),
+        banner: None,
+        elements: vec![],
+        callouts: vec![],
+        environment: Some(env),
+        character: Some(CharacterSpec {
+            id: "main_presenter".into(),
+            pose: pose.into(),
+            expression: expr.into(),
+        }),
+        objects,
+        camera: Some(CameraSpec {
+            shot: shot.into(),
+            movement: movement.into(),
+        }),
+        trigger_word: None,
+    };
+
+    Storyboard {
+        title: "How Plants Cook Sunlight".into(),
+        style: StoryStyle::Documentary,
+        fps: 30,
+        scenes: vec![
+            mk_scene(
+                "hook_garden",
+                5.5,
+                "HOOK",
+                "Plants Are Solar Kitchens",
+                "Every green leaf is a microscopic solar kitchen turning raw sunlight into real sugar.",
+                EnvironmentKind::IllustratedGreenGarden,
+                "waving",
+                "happy",
+                vec![
+                    SceneObject { kind: "sun".into(), action: "glowing".into(), label: None, color: None },
+                    SceneObject { kind: "plant".into(), action: "swaying".into(), label: None, color: None },
+                ],
+                "wide",
+                "slow_dolly_in",
+            ),
+            mk_scene(
+                "sunlight_up",
+                5.5,
+                "SETUP",
+                "Catching Raw Sunlight",
+                "Chlorophyll inside each leaf traps golden photons streaming straight down from the sun.",
+                EnvironmentKind::IllustratedGreenGarden,
+                "pointing_up",
+                "excited",
+                vec![
+                    SceneObject { kind: "sun".into(), action: "glowing".into(), label: None, color: None },
+                    SceneObject { kind: "plant".into(), action: "reacting".into(), label: None, color: None },
+                ],
+                "medium",
+                "pan_right",
+            ),
+            mk_scene(
+                "water_roots",
+                5.5,
+                "MECHANISM",
+                "Drinking From Soil",
+                "Underground roots pull fresh water upward while tiny leaf pores inhale carbon dioxide.",
+                EnvironmentKind::Forest,
+                "crouching_inspect",
+                "explaining",
+                vec![
+                    SceneObject { kind: "plant".into(), action: "swaying".into(), label: None, color: None },
+                    SceneObject { kind: "water".into(), action: "flowing".into(), label: None, color: None },
+                ],
+                "medium",
+                "crane_down",
+            ),
+            mk_scene(
+                "glucose_lab",
+                5.5,
+                "ANALOGY",
+                "Baking Sweet Glucose",
+                "Sunlight snaps water and carbon dioxide apart, rebuilding them into sweet glucose energy.",
+                EnvironmentKind::ScienceLab,
+                "explaining",
+                "explaining",
+                vec![
+                    SceneObject { kind: "glucose".into(), action: "rotating".into(), label: None, color: None },
+                    SceneObject { kind: "molecule".into(), action: "orbiting".into(), label: None, color: None },
+                ],
+                "close_up",
+                "orbit_subtle",
+            ),
+            mk_scene(
+                "oxygen_payoff",
+                5.0,
+                "PAYOFF",
+                "Fresh Oxygen Release",
+                "And the leftover byproduct? Fresh oxygen released straight back into the air we breathe.",
+                EnvironmentKind::IllustratedGreenGarden,
+                "celebrating",
+                "excited",
+                vec![
+                    SceneObject { kind: "plant".into(), action: "swaying".into(), label: None, color: None },
+                    SceneObject { kind: "molecule".into(), action: "floating".into(), label: None, color: None },
+                ],
+                "wide",
+                "pan_left",
+            ),
+        ],
     }
 }
 

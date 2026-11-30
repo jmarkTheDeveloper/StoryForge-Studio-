@@ -69,6 +69,21 @@ export const ThreeStage: React.FC<ThreeStageProps> = ({
   const propsList: Prop3D[] = scene.props_3d ?? [];
   const hasExplicitPlant = propsList.some((p) => p.kind === "plant");
 
+  const envTheme = useMemo(() => {
+    switch (scene.environment) {
+      case "space_station":
+        return { bg: "#0F172A", fog: "#1E293B", hillFar: "#1E3A8A", hillNear: "#334155", ground: "#334155", outdoor: false };
+      case "science_lab":
+        return { bg: "#CBD5E1", fog: "#E2E8F0", hillFar: "#94A3B8", hillNear: "#64748B", ground: "#475569", outdoor: false };
+      case "modern_office":
+        return { bg: "#E2E8F0", fog: "#F1F5F9", hillFar: "#CBD5E1", hillNear: "#94A3B8", ground: "#9A6B43", outdoor: false };
+      case "forest":
+        return { bg: "#38BDF8", fog: "#BAE6FD", hillFar: "#15803D", hillNear: "#166534", ground: "#166534", outdoor: true };
+      default:
+        return { bg: "#93C5FD", fog: "#DBEAFE", hillFar: "#34D399", hillNear: "#22C55E", ground: "#5A9216", outdoor: true };
+    }
+  }, [scene.environment]);
+
   return (
     <ThreeCanvas
       width={width}
@@ -77,8 +92,8 @@ export const ThreeStage: React.FC<ThreeStageProps> = ({
       gl={{ toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.04 }}
       style={{ position: "absolute", inset: 0 }}
     >
-      <color attach="background" args={["#93C5FD"]} />
-      <fog attach="fog" args={["#DBEAFE", 15, 36]} />
+      <color attach="background" args={[envTheme.bg]} />
+      <fog attach="fog" args={[envTheme.fog, 15, 36]} />
 
       {/* Warm Golden-Hour Sunlight + Sky Hemisphere Fill */}
       <hemisphereLight args={["#E0F2FE", "#3F6212", 1.1]} />
@@ -100,24 +115,30 @@ export const ThreeStage: React.FC<ThreeStageProps> = ({
         isPortrait={isPortrait}
       />
 
-      {/* Luminous Daytime Sky Backdrop */}
-      <mesh position={[0, 5.5, -20]}>
-        <planeGeometry args={[58, 34]} />
-        <meshBasicMaterial map={skyTex} />
-      </mesh>
+      {/* Luminous Sky Backdrop (shown in outdoor environments) */}
+      {envTheme.outdoor && (
+        <mesh position={[0, 5.5, -20]}>
+          <planeGeometry args={[58, 34]} />
+          <meshBasicMaterial map={skyTex} />
+        </mesh>
+      )}
 
-      {/* Real 3D Sculpted Rolling Hills (2 Depth Layers for Parallax) */}
+      {/* Real 3D Sculpted Rolling Hills / Backdrop Geometry */}
       <mesh geometry={farRidgeGeo} position={[0, -0.8, -14]} receiveShadow>
-        <meshStandardMaterial color="#34D399" roughness={0.95} />
+        <meshStandardMaterial color={envTheme.hillFar} roughness={0.95} />
       </mesh>
       <mesh geometry={nearRidgeGeo} position={[0, -1.1, -8.5]} receiveShadow>
-        <meshStandardMaterial color="#22C55E" roughness={0.92} />
+        <meshStandardMaterial color={envTheme.hillNear} roughness={0.92} />
       </mesh>
 
-      {/* Sunlit Meadow Ground Plane */}
+      {/* Textured Ground Plane */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -1.25, 0]} receiveShadow>
         <planeGeometry args={[42, 42]} />
-        <meshStandardMaterial map={meadowTex} roughness={0.92} metalness={0.02} />
+        {envTheme.outdoor ? (
+          <meshStandardMaterial map={meadowTex} roughness={0.92} metalness={0.02} />
+        ) : (
+          <meshStandardMaterial color={envTheme.ground} roughness={0.85} metalness={0.08} />
+        )}
       </mesh>
 
       {/* Mid-ground & Foreground Parallax Foliage Blades */}

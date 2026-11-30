@@ -1,3 +1,4 @@
+pub mod cartoon;
 pub mod pixel8bit;
 
 use image::RgbaImage;

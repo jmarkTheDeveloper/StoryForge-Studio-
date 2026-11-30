@@ -9,6 +9,7 @@ pub enum StoryStyle {
     #[serde(rename = "8bit")]
     EightBit,
     Stickman,
+    Documentary,
 }
 
 impl std::fmt::Display for StoryStyle {
@@ -16,8 +17,72 @@ impl std::fmt::Display for StoryStyle {
         match self {
             StoryStyle::EightBit => write!(f, "8bit"),
             StoryStyle::Stickman => write!(f, "stickman"),
+            StoryStyle::Documentary => write!(f, "documentary"),
         }
     }
+}
+
+/// Semantic environment preset rendered by `CartoonDocumentaryRenderer`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvironmentKind {
+    #[default]
+    IllustratedGreenGarden,
+    ScienceLab,
+    Forest,
+    SpaceStation,
+    ModernOffice,
+}
+
+/// Semantic character acting specification.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CharacterSpec {
+    #[serde(default = "default_char_id")]
+    pub id: String,
+    #[serde(default = "default_pose")]
+    pub pose: String,
+    #[serde(default = "default_expr")]
+    pub expression: String,
+}
+
+fn default_char_id() -> String {
+    "main_presenter".to_string()
+}
+fn default_expr() -> String {
+    "explaining".to_string()
+}
+
+/// Independently animated semantic scene object.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SceneObject {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default = "default_action")]
+    pub action: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+fn default_action() -> String {
+    "idle".to_string()
+}
+
+/// Camera framing & continuous movement specification.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CameraSpec {
+    #[serde(default = "default_shot")]
+    pub shot: String,
+    #[serde(default = "default_movement")]
+    pub movement: String,
+}
+
+fn default_shot() -> String {
+    "medium".to_string()
+}
+fn default_movement() -> String {
+    "slow_dolly_in".to_string()
 }
 
 /// Root storyboard document generated from a single prompt.
@@ -41,13 +106,29 @@ pub struct Scene {
     #[serde(default = "default_bg")]
     pub background: String,
     #[serde(default)]
+    pub beat: Option<String>,
+    #[serde(default)]
+    pub heading: Option<String>,
+    #[serde(default)]
     pub narration: Option<String>,
     #[serde(default)]
     pub banner: Option<Banner>,
+    /// Legacy 8-bit primitives (used by `Pixel8BitRenderer`).
     #[serde(default)]
     pub elements: Vec<Element>,
     #[serde(default)]
     pub callouts: Vec<Callout>,
+    /// Semantic documentary scene fields (used by `CartoonDocumentaryRenderer`).
+    #[serde(default)]
+    pub environment: Option<EnvironmentKind>,
+    #[serde(default)]
+    pub character: Option<CharacterSpec>,
+    #[serde(default)]
+    pub objects: Vec<SceneObject>,
+    #[serde(default)]
+    pub camera: Option<CameraSpec>,
+    #[serde(default)]
+    pub trigger_word: Option<String>,
 }
 
 fn default_bg() -> String {
@@ -162,4 +243,33 @@ pub struct SceneAudio {
     pub scene_index: usize,
     pub audio_path: PathBuf,
     pub words: Vec<WordTimestamp>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deserializes_semantic_documentary_scene() {
+        let json = r#"{
+            "title": "Photosynthesis",
+            "style": "documentary",
+            "fps": 30,
+            "scenes": [{
+                "id": "sunlight_explanation",
+                "duration_sec": 6.0,
+                "environment": "illustrated_green_garden",
+                "character": { "id": "main_presenter", "pose": "pointing_up", "expression": "explaining" },
+                "objects": [
+                    { "type": "sun", "action": "glowing" },
+                    { "type": "plant", "action": "leaves_reacting_to_sunlight" }
+                ],
+                "camera": { "shot": "medium", "movement": "slow_dolly_in" }
+            }]
+        }"#;
+        let sb: Storyboard = serde_json::from_str(json).expect("valid semantic storyboard");
+        assert_eq!(sb.style, StoryStyle::Documentary);
+        assert_eq!(sb.scenes[0].environment, Some(EnvironmentKind::IllustratedGreenGarden));
+        assert_eq!(sb.scenes[0].objects.len(), 2);
+    }
 }

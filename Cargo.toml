@@ -2,7 +2,7 @@
 name = "storyforge"
 version = "0.1.0"
 edition = "2021"
-description = "High-precision Rust CLI for single-prompt AI storytelling & 8-bit explainer videos"
+description = "High-precision Rust CLI for single-prompt AI storytelling & cartoon documentary videos"
 
 [dependencies]
 anyhow = "1.0"
@@ -11,3 +11,4 @@ font8x8 = "0.3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+tiny-skia = "0.11"

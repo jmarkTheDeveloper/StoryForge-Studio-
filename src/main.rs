@@ -13,14 +13,16 @@ use crate::audio::{PythonEdgeTtsEngine, TtsEngine, WindowsSapiTtsEngine};
 use crate::core::pipeline::StoryPipeline;
 use crate::core::storyboard::StoryStyle;
 use crate::directors::{DemoDirector, FileDirector, GeminiDirector, StoryDirector};
+use crate::renderers::cartoon::CartoonDocumentaryRenderer;
 use crate::renderers::pixel8bit::Pixel8BitRenderer;
+use crate::renderers::FrameRenderer;
 use crate::video::FfmpegEncoder;
 
 #[derive(Parser)]
 #[command(
     name = "storyforge",
     version,
-    about = "High-precision Rust + Python OOP CLI for AI storytelling & 8-bit explainer videos"
+    about = "High-precision Rust + Python OOP CLI for AI storytelling & cartoon documentary videos"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -33,6 +35,8 @@ enum CliStyle {
     EightBit,
     #[value(name = "stickman")]
     Stickman,
+    #[value(name = "documentary")]
+    Documentary,
 }
 
 impl From<CliStyle> for StoryStyle {
@@ -40,6 +44,7 @@ impl From<CliStyle> for StoryStyle {
         match s {
             CliStyle::EightBit => StoryStyle::EightBit,
             CliStyle::Stickman => StoryStyle::Stickman,
+            CliStyle::Documentary => StoryStyle::Documentary,
         }
     }
 }
@@ -56,7 +61,7 @@ enum Commands {
     /// Generate a storyboard from a single prompt (via Gemini) and render it to MP4.
     Generate {
         prompt: String,
-        #[arg(long, value_enum, default_value = "8bit")]
+        #[arg(long, value_enum, default_value = "documentary")]
         style: CliStyle,
         #[arg(long, default_value = "gemini-3.5-flash-lite")]
         model: String,
@@ -64,7 +69,7 @@ enum Commands {
         out: PathBuf,
         #[arg(long, value_enum, default_value = "edge")]
         tts: TtsMode,
-        #[arg(long, default_value = "en-US-GuyNeural")]
+        #[arg(long, default_value = "en-US-AndrewNeural")]
         voice: String,
         #[arg(long)]
         save_frames: bool,
@@ -76,18 +81,20 @@ enum Commands {
         out: PathBuf,
         #[arg(long, value_enum, default_value = "edge")]
         tts: TtsMode,
-        #[arg(long, default_value = "en-US-GuyNeural")]
+        #[arg(long, default_value = "en-US-AndrewNeural")]
         voice: String,
         #[arg(long)]
         save_frames: bool,
     },
-    /// Run the built-in offline 8-bit blood-typing demo (no API key required).
+    /// Run the built-in offline demo (supports --style 8bit or --style documentary).
     Demo {
+        #[arg(long, value_enum, default_value = "documentary")]
+        style: CliStyle,
         #[arg(short, long, default_value = "output/demo")]
         out: PathBuf,
         #[arg(long, value_enum, default_value = "edge")]
         tts: TtsMode,
-        #[arg(long, default_value = "en-US-GuyNeural")]
+        #[arg(long, default_value = "en-US-AndrewNeural")]
         voice: String,
         #[arg(long)]
         save_frames: bool,
@@ -107,12 +114,13 @@ fn main() -> Result<()> {
             voice,
             save_frames,
         } => {
+            let story_style: StoryStyle = style.into();
             let director = GeminiDirector {
                 prompt,
-                style: style.into(),
+                style: story_style,
                 model,
             };
-            run_with_director(&director, &out, tts, voice, save_frames)
+            run_with_director(&director, story_style, &out, tts, voice, save_frames)
         }
         Commands::Render {
             storyboard,
@@ -122,22 +130,27 @@ fn main() -> Result<()> {
             save_frames,
         } => {
             let director = FileDirector { path: storyboard };
-            run_with_director(&director, &out, tts, voice, save_frames)
+            let sb = director.direct()?;
+            let story_style = sb.style;
+            run_with_director(&director, story_style, &out, tts, voice, save_frames)
         }
         Commands::Demo {
+            style,
             out,
             tts,
             voice,
             save_frames,
         } => {
-            let director = DemoDirector;
-            run_with_director(&director, &out, tts, voice, save_frames)
+            let story_style: StoryStyle = style.into();
+            let director = DemoDirector { style: story_style };
+            run_with_director(&director, story_style, &out, tts, voice, save_frames)
         }
     }
 }
 
 fn run_with_director(
     director: &dyn StoryDirector,
+    style: StoryStyle,
     out: &PathBuf,
     tts_mode: TtsMode,
     voice: String,
@@ -145,7 +158,7 @@ fn run_with_director(
 ) -> Result<()> {
     let edge = PythonEdgeTtsEngine {
         voice,
-        rate: "+5%".into(),
+        rate: "+4%".into(),
     };
     let sapi = WindowsSapiTtsEngine;
     let tts_ref: Option<&dyn TtsEngine> = match tts_mode {
@@ -154,13 +167,19 @@ fn run_with_director(
         TtsMode::None => None,
     };
 
-    let renderer = Pixel8BitRenderer;
+    let pixel_renderer = Pixel8BitRenderer;
+    let cartoon_renderer = CartoonDocumentaryRenderer;
+    let renderer: &dyn FrameRenderer = match style {
+        StoryStyle::EightBit => &pixel_renderer,
+        StoryStyle::Stickman | StoryStyle::Documentary => &cartoon_renderer,
+    };
+
     let encoder = FfmpegEncoder;
 
     let pipeline = StoryPipeline {
         director,
         tts: tts_ref,
-        renderer: &renderer,
+        renderer,
         encoder: &encoder,
     };
     pipeline.execute(out, save_frames)
