@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from python.codegen_director import CodeGenDirector
 from python.director import GeminiWebDirector
 from python.edge_tts_provider import EdgeTTSProvider
+from python.prompt_refiner import PromptRefiner
 from python.sfx import ProceduralSfxGenerator
 from python.veo_provider import VeoVideoProvider
 
@@ -358,10 +359,11 @@ async def preview_plan(
     ref_bytes = await reference.read() if reference else None
     ref_mime = reference.content_type if reference else None
 
+    refined_prompt = PromptRefiner().refine(prompt)
     director = GeminiWebDirector()
     try:
         plan = director.direct(
-            prompt=prompt,
+            prompt=refined_prompt,
             style=style,
             duration_sec=duration_sec,
             aspect_ratio=aspect_ratio,
@@ -402,10 +404,11 @@ async def generate_codegen(
     prompt: str = Form(...),
     voice: str = Form("en-US-AndrewNeural"),
 ) -> dict[str, Any]:
-    """Claude-Edit style: Gemini writes bespoke Remotion TSX code + tsc self-repair -> MP4."""
+    """Claude-Edit style: refines prompt -> writes bespoke Remotion TSX + tsc self-repair -> MP4."""
+    refined_prompt = PromptRefiner().refine(prompt)
     director = CodeGenDirector(service.studio_dir)
     try:
-        plan = director.generate_and_verify(prompt)
+        plan = director.generate_and_verify(refined_prompt)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -485,9 +488,10 @@ async def generate_veo(
     raw_mp4 = project_dir / "veo_raw.mp4"
     aspect = "16:9" if "16:9" in prompt or "landscape" in prompt.lower() else "9:16"
 
+    refined_prompt = PromptRefiner().refine(prompt)
     veo = VeoVideoProvider()
     try:
-        veo.generate_clip(prompt=prompt, output_mp4=raw_mp4, aspect_ratio=aspect)
+        veo.generate_clip(prompt=refined_prompt, output_mp4=raw_mp4, aspect_ratio=aspect)
     except Exception as exc:
         raise HTTPException(
             status_code=500,
