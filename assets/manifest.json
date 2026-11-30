@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "assets": [
+    {
+      "id": "kaykit_cactus_medium",
+      "kind": "model3_d",
+      "path": "assets/props/kaykit/cactus_medium_A.gltf",
+      "license": "CC0 1.0 Universal",
+      "source": "KayKit Furniture Bits (via thuann-vn/claude-3d-animated-shorts)"
+    },
+    {
+      "id": "kaykit_book_set",
+      "kind": "model3_d",
+      "path": "assets/props/kaykit/book_set.gltf",
+      "license": "CC0 1.0 Universal",
+      "source": "KayKit Furniture Bits"
+    },
+    {
+      "id": "sfx_whoosh",
+      "kind": "sfx",
+      "path": "assets/sfx/whoosh.wav",
+      "license": "Procedural / Royalty-Free",
+      "source": "StoryForge ProceduralSfxGenerator"
+    },
+    {
+      "id": "sfx_pop",
+      "kind": "sfx",
+      "path": "assets/sfx/pop.wav",
+      "license": "Procedural / Royalty-Free",
+      "source": "StoryForge ProceduralSfxGenerator"
+    },
+    {
+      "id": "sfx_chime",
+      "kind": "sfx",
+      "path": "assets/sfx/chime.wav",
+      "license": "Procedural / Royalty-Free",
+      "source": "StoryForge ProceduralSfxGenerator"
+    }
+  ]
+}

@@ -37,6 +37,8 @@ enum CliStyle {
     Stickman,
     #[value(name = "documentary")]
     Documentary,
+    #[value(name = "hybrid")]
+    Hybrid,
 }
 
 impl From<CliStyle> for StoryStyle {
@@ -45,6 +47,7 @@ impl From<CliStyle> for StoryStyle {
             CliStyle::EightBit => StoryStyle::EightBit,
             CliStyle::Stickman => StoryStyle::Stickman,
             CliStyle::Documentary => StoryStyle::Documentary,
+            CliStyle::Hybrid => StoryStyle::Hybrid,
         }
     }
 }
@@ -171,7 +174,7 @@ fn run_with_director(
     let cartoon_renderer = CartoonDocumentaryRenderer;
     let renderer: &dyn FrameRenderer = match style {
         StoryStyle::EightBit => &pixel_renderer,
-        StoryStyle::Stickman | StoryStyle::Documentary => &cartoon_renderer,
+        StoryStyle::Stickman | StoryStyle::Documentary | StoryStyle::Hybrid => &cartoon_renderer,
     };
 
     let encoder = FfmpegEncoder;

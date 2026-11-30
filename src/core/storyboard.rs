@@ -10,6 +10,7 @@ pub enum StoryStyle {
     EightBit,
     Stickman,
     Documentary,
+    Hybrid,
 }
 
 impl std::fmt::Display for StoryStyle {
@@ -18,8 +19,15 @@ impl std::fmt::Display for StoryStyle {
             StoryStyle::EightBit => write!(f, "8bit"),
             StoryStyle::Stickman => write!(f, "stickman"),
             StoryStyle::Documentary => write!(f, "documentary"),
+            StoryStyle::Hybrid => write!(f, "hybrid"),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Resolution {
+    pub width: u32,
+    pub height: u32,
 }
 
 /// Semantic environment preset rendered by `CartoonDocumentaryRenderer`.
@@ -85,14 +93,43 @@ fn default_movement() -> String {
     "slow_dolly_in".to_string()
 }
 
-/// Root storyboard document generated from a single prompt.
+/// Root storyboard document generated from a single prompt (supports V1 and V2).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Storyboard {
+    #[serde(default = "default_version")]
+    pub version: u32,
     pub title: String,
     pub style: StoryStyle,
+    #[serde(default)]
+    pub resolution: Option<Resolution>,
     #[serde(default = "default_fps")]
     pub fps: u32,
     pub scenes: Vec<Scene>,
+}
+
+fn default_version() -> u32 {
+    2
+}
+
+impl Storyboard {
+    /// Validates structural integrity of a V1 or V2 storyboard before rendering.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.title.trim().is_empty() {
+            return Err("Storyboard title cannot be empty".into());
+        }
+        if self.fps == 0 || self.fps > 120 {
+            return Err(format!("Invalid fps: {}", self.fps));
+        }
+        if self.scenes.is_empty() {
+            return Err("Storyboard must contain at least one scene".into());
+        }
+        for (i, sc) in self.scenes.iter().enumerate() {
+            if sc.duration_sec <= 0.0 || sc.duration_sec > 60.0 {
+                return Err(format!("Scene {} has invalid duration {}", i, sc.duration_sec));
+            }
+        }
+        Ok(())
+    }
 }
 
 fn default_fps() -> u32 {
@@ -271,5 +308,19 @@ mod tests {
         assert_eq!(sb.style, StoryStyle::Documentary);
         assert_eq!(sb.scenes[0].environment, Some(EnvironmentKind::IllustratedGreenGarden));
         assert_eq!(sb.scenes[0].objects.len(), 2);
+        assert!(sb.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_storyboard_with_zero_scenes() {
+        let sb = Storyboard {
+            version: 2,
+            title: "Empty".into(),
+            style: StoryStyle::Hybrid,
+            resolution: None,
+            fps: 30,
+            scenes: vec![],
+        };
+        assert!(sb.validate().is_err());
     }
 }

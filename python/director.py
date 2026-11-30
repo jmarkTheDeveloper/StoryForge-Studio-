@@ -147,12 +147,23 @@ CRITICAL RULES:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=90) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-
-        raw = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-        if raw.startswith("```"):
-            raw = raw.strip("`")
-            if raw.startswith("json"):
-                raw = raw[4:].strip()
-        return json.loads(raw)
+        last_err: Optional[Exception] = None
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                raw = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                if raw.startswith("```"):
+                    raw = raw.strip("`")
+                    if raw.startswith("json"):
+                        raw = raw[4:].strip()
+                parsed = json.loads(raw)
+                if not parsed.get("scenes"):
+                    raise ValueError("Generated storyboard has no scenes")
+                return parsed
+            except Exception as exc:
+                last_err = exc
+                if attempt < 2:
+                    import time as _time
+                    _time.sleep(1.5 * (attempt + 1))
+        raise RuntimeError(f"Gemini director failed after 3 attempts: {last_err}")

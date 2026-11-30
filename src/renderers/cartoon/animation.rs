@@ -91,3 +91,21 @@ pub fn default_camera_for_index(idx: usize) -> CameraSpec {
         _ => CameraSpec { shot: "wide".into(), movement: "pan_left".into() },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trigger_activates_100ms_ahead_of_word() {
+        let words = vec![WordTimestamp {
+            word: "sunlight".into(),
+            start_ms: 2000,
+            end_ms: 2450,
+        }];
+        assert_eq!(trigger_progress(Some("sunlight"), &words, 1850, 0.0), 0.0);
+        assert!(trigger_progress(Some("sunlight"), &words, 1950, 0.0) > 0.0);
+        assert!(is_speaking_at(&words, 2100));
+        assert!(!is_speaking_at(&words, 2600));
+    }
+}
