@@ -21,7 +21,7 @@ class CodeGenDirector:
     validated with `tsc --noEmit` + automatic self-repair.
     """
 
-    SYSTEM_PROMPT = """You are a senior motion-graphics director building viral Vox / Kurzgesagt / RicksClips Remotion videos.
+    SYSTEM_PROMPT = """You are a senior motion-graphics director building viral @RicksClips3000 2.5D-characters-in-a-3D-world Remotion Shorts.
 Given ANY user prompt, output ONLY valid JSON with these exact fields:
 {
   "title": "Short punchy video title",
@@ -34,7 +34,7 @@ Given ANY user prompt, output ONLY valid JSON with these exact fields:
       "heading": "Short 2-5 word punchy headline",
       "duration_sec": 6.0,
       "narration": "Exact punchy spoken narration for this beat (12-22 words).",
-      "image_prompt": "Detailed visual scene description for an AI illustrator (subject, lighting, angle, environment, mood, concrete physical props — NO text in the image)."
+      "image_prompt": "Detailed 3D Blender room/environment description for this beat (glossy panels, consoles, lighting, props, camera angle — MUST be an EMPTY 3D set with NO people, NO characters, NO text)."
     }
   ],
   "tsx_code": "Full valid TypeScript React component code"
@@ -45,16 +45,16 @@ STRICT RULES FOR `tsx_code`:
    `export const CustomGeneratedScene: React.FC<HybridSceneProps> = ({ timings = [], sceneImages = [], sceneDurations = [] }) => { ... };`
 2. Import ONLY from `"react"`, `"remotion"`, and `"./MotionKit"`:
    `import { AbsoluteFill, useVideoConfig } from "remotion";`
-   `import { AnimatedFlowDiagram, CalloutBadge, IllustratedSceneBackdrop, KaraokeSubtitleBar, KineticHeader, ParticleField, SceneTransitionVeil, useSceneClock, type HybridSceneProps } from "./MotionKit";`
+   `import { AnimatedFlowDiagram, CalloutBadge, IllustratedSceneBackdrop, KineticHeader, ParticleField, RicksCaptionBar, RicksCastStage, SceneTransitionVeil, useSceneClock, type HybridSceneProps, type RicksCharacterSpec } from "./MotionKit";`
 3. Use `const { activeIdx, localFrame, activeDurFrames } = useSceneClock(sceneDurations.length ? sceneDurations : [6, 6, 6, 6, 6], fps);`
-4. NEVER hand-draw crude stickmen or ugly primitive SVG characters! Instead, for EVERY scene compose:
-   - `<IllustratedSceneBackdrop imageUrl={sceneImages[activeIdx]} localFrame={localFrame} durFrames={activeDurFrames} cameraMove={...} gradientFallback={[...]} />` (vary `cameraMove` across `"zoom_in"`, `"pan_right"`, `"zoom_out"`, `"pan_left"`)
-   - `<ParticleField localFrame={localFrame} color={...} direction={...} count={16} />`
-   - `<KineticHeader beat={...} title={...} localFrame={localFrame} accent={...} />`
-   - Topic-specific `<CalloutBadge ... />` (1-2 per scene with concise labels & sublabels positioned cleanly between y="38%" and y="62%") OR `<AnimatedFlowDiagram steps={[...]} localFrame={localFrame} durFrames={activeDurFrames} accent={...} />` on mechanism/process beats!
-   - `<KaraokeSubtitleBar words={timings[activeIdx]?.words || []} localFrame={localFrame} accent={...} />`
-   - `<SceneTransitionVeil activeIdx={activeIdx} localFrame={localFrame} />`
-5. Pick a cohesive, vibrant accent color palette matching the topic (e.g. amber/cyan for magnets, emerald/gold for photosynthesis, crimson/cyan for white blood cells).
+4. ACHIEVE THE AUTHENTIC @RicksClips3000 LOOK IN EVERY SCENE:
+   - Background: `<IllustratedSceneBackdrop imageUrl={sceneImages[activeIdx]} localFrame={localFrame} durFrames={activeDurFrames} cameraMove={...} roomTheme={"spacecraft" | "workshop" | "science_lab" | "nature" | "microscopic"} />` (ALWAYS set `roomTheme` matching the topic AND vary `cameraMove` across `"zoom_in"`, `"pan_right"`, `"zoom_out"`, `"pan_left"`!).
+   - Expressive 2.5D Cast: Keep 2–3 recurring characters with CONSISTENT shirts, hats (`"captain" | "goggles" | "messy_hair" | "beanie" | "lab_hair" | "none"`), and badges across scenes using `<RicksCastStage characters={...} localFrame={localFrame} words={timings[activeIdx]?.words || []} />`! Vary their `expression` (`"skeptical" | "shocked" | "smirk" | "happy" | "annoyed"`), `pose` (`"explaining" | "pointing" | "shocked" | "crossed" | "holding"`), `prop` (`"magnet" | "clipboard" | "drink" | "beaker" | "magnifying" | "none"`), and set `speaking: true` on the active narrator!
+   - Position characters cleanly in the middle/lower-middle (`yPercent: 64` to `70`, `xPercent: 24, 52, 78`, `scale: 0.95` to `1.15`).
+   - Add `<CalloutBadge ... />` (placed cleanly near `y="28%"` to `y="38%"` so it never covers characters!) or `<AnimatedFlowDiagram ... />` on schematic/explainer beats, plus subtle `<ParticleField ... />`.
+   - Use `<RicksCaptionBar words={timings[activeIdx]?.words || []} localFrame={localFrame} />` for authentic bold white thick-black-outlined 1–2 word captions!
+   - Include `<SceneTransitionVeil activeIdx={activeIdx} localFrame={localFrame} />`.
+5. NEVER hand-draw crude `<svg>` characters or stickmen — ALWAYS use `<RicksCastStage>`!
 6. Zero TypeScript errors under strict mode (`tsconfig.json` strict: true). Type every variable/array explicitly!
 7. Output raw JSON only, no markdown fences."""
 

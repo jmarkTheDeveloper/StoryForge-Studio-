@@ -17,9 +17,10 @@ class SceneIllustrationProvider:
     """
 
     STYLE_LOCK = (
-        "cinematic stylized 2.5D editorial illustration, rich atmospheric lighting, "
-        "crisp depth of field, vibrant cohesive color palette, clean composition, "
-        "no text, no letters, no labels, no watermark"
+        "3D Blender Eevee rendered interior set, bright glossy specular lighting, "
+        "stylized Pixar-like 3D environment with detailed consoles, walls, and props, "
+        "clean cinematic depth of field, vibrant colors, empty stage with NO people, "
+        "NO characters, NO faces, NO text, NO watermark"
     )
 
     def __init__(self, base_media_url: str = "http://127.0.0.1:8000") -> None:
