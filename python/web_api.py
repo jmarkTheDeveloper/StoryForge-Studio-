@@ -1,0 +1,310 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from python.director import GeminiWebDirector
+from python.edge_tts_provider import EdgeTTSProvider
+from python.sfx import ProceduralSfxGenerator
+
+
+class RenderPlanRequest(BaseModel):
+    plan: dict[str, Any]
+    voice: str = "en-US-AndrewNeural"
+    trim_silence: bool = True
+
+
+class WebStudioService:
+    """OOP coordinator for the Matte-Dark StoryForge Web Studio."""
+
+    def __init__(self, root_dir: Path) -> None:
+        self.root_dir = root_dir
+        self.studio_dir = root_dir / "studio"
+        self.output_dir = root_dir / "output" / "studio"
+        self.uploads_dir = root_dir / "output" / "uploads"
+        self.sfx_dir = root_dir / "assets" / "sfx"
+        self.bgm_dir = root_dir / "assets" / "bgm"
+        self.ai_videos_dir = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Videos" / "AI Videos"
+        self.ffmpeg_bin = self._resolve_ffmpeg()
+
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.uploads_dir.mkdir(parents=True, exist_ok=True)
+        self.bgm_dir.mkdir(parents=True, exist_ok=True)
+        self.ai_videos_dir.mkdir(parents=True, exist_ok=True)
+        self.sfx_files = ProceduralSfxGenerator(self.sfx_dir).ensure_all()
+
+    def _resolve_ffmpeg(self) -> str:
+        local = self.root_dir / "tools" / "ffmpeg" / "bin" / "ffmpeg.exe"
+        if local.exists():
+            return str(local)
+        return "ffmpeg"
+
+    def _slugify(self, text: str) -> str:
+        slug = re.sub(r"[^A-Za-z0-9]+", "_", text).strip("_")
+        return slug[:48] or f"story_{int(time.time())}"
+
+    async def synthesize_with_timings(
+        self, plan: dict[str, Any], project_dir: Path, voice: str
+    ) -> list[dict[str, Any]]:
+        audio_dir = project_dir / "audio"
+        audio_dir.mkdir(parents=True, exist_ok=True)
+        provider = EdgeTTSProvider(voice=voice, rate="+4%")
+
+        timings: list[dict[str, Any]] = []
+        for idx, scene in enumerate(plan.get("scenes", [])):
+            narration = (scene.get("narration") or "").strip()
+            if not narration:
+                timings.append(
+                    {"scene_id": f"scene_{idx:02d}", "audio_path": "", "audio_url": "", "words": []}
+                )
+                continue
+            res = await provider.synthesize_scene(f"scene_{idx:02d}", narration, audio_dir)
+            d = res.to_dict()
+            d["audio_url"] = f"/media/studio/{project_dir.name}/audio/{res.audio_path.name}"
+            timings.append(d)
+        return timings
+
+    def _ensure_remotion_bundle(self, npx_bin: str) -> Path:
+        """Builds the Remotion Webpack bundle once and reuses it to eliminate 30s re-bundling."""
+        bundle_dir = self.studio_dir / "remotion-bundle"
+        if (bundle_dir / "index.html").exists():
+            return bundle_dir
+        res = subprocess.run(
+            [npx_bin, "remotion", "bundle", "src/remotion/index.ts", "--out-dir", str(bundle_dir)],
+            cwd=str(self.studio_dir),
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"Remotion bundle failed:\n{res.stderr}\n{res.stdout}")
+        return bundle_dir
+
+    def _detect_fast_concurrency(self) -> int:
+        cores = os.cpu_count() or 4
+        return max(2, min(8, cores // 2))
+
+    def render_remotion_and_mix(
+        self, plan: dict[str, Any], timings: list[dict[str, Any]], project_dir: Path
+    ) -> dict[str, str]:
+        props_path = project_dir / "props.json"
+        props_path.write_text(
+            json.dumps({"plan": plan, "timings": timings}, indent=2),
+            encoding="utf-8",
+        )
+
+        silent_mp4 = project_dir / "silent.mp4"
+        final_mp4 = project_dir / "output.mp4"
+
+        npx_bin = "npx.cmd" if os.name == "nt" else "npx"
+        bundle_dir = self._ensure_remotion_bundle(npx_bin)
+        concurrency = self._detect_fast_concurrency()
+
+        cmd = [
+            npx_bin,
+            "remotion",
+            "render",
+            str(bundle_dir.resolve()),
+            "StoryComposition",
+            str(silent_mp4.resolve()),
+            "--props",
+            str(props_path.resolve()),
+            "--gl=angle",
+            "--hardware-acceleration=if-possible",
+            "--image-format=jpeg",
+            "--jpeg-quality=85",
+            "--x264-preset=veryfast",
+            "--crf=21",
+            f"--concurrency={concurrency}",
+            "--overwrite",
+        ]
+        res = subprocess.run(cmd, cwd=str(self.studio_dir), capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError(f"Remotion render failed:\n{res.stderr}\n{res.stdout}")
+
+        self._mix_audio_with_ffmpeg(plan, timings, silent_mp4, final_mp4)
+
+        slug = self._slugify(plan.get("title", "story"))
+        dest = self.ai_videos_dir / f"{slug}.mp4"
+        if dest.exists():
+            dest = self.ai_videos_dir / f"{slug}_{int(time.time())}.mp4"
+        shutil.copy2(final_mp4, dest)
+
+        return {
+            "project_mp4": f"/media/studio/{project_dir.name}/output.mp4",
+            "ai_videos_path": str(dest),
+        }
+
+    def _mix_audio_with_ffmpeg(
+        self,
+        plan: dict[str, Any],
+        timings: list[dict[str, Any]],
+        silent_mp4: Path,
+        final_mp4: Path,
+    ) -> None:
+        inputs: list[str] = ["-y", "-i", str(silent_mp4)]
+        filter_parts: list[str] = []
+        mix_labels: list[str] = []
+
+        cursor_ms = 0
+        input_idx = 1
+        for idx, scene in enumerate(plan.get("scenes", [])):
+            dur_ms = int(float(scene.get("duration_sec", 4.0)) * 1000)
+
+            # Narration audio
+            if idx < len(timings) and timings[idx].get("audio_path"):
+                ap = Path(timings[idx]["audio_path"])
+                if ap.exists():
+                    inputs.extend(["-i", str(ap)])
+                    lbl = f"v{input_idx}"
+                    filter_parts.append(f"[{input_idx}:a]adelay={cursor_ms}|{cursor_ms},volume=1.15[{lbl}];")
+                    mix_labels.append(f"[{lbl}]")
+                    input_idx += 1
+
+            # Scene transition SFX
+            sfx_name = scene.get("sfx", "whoosh")
+            sfx_path = self.sfx_files.get(sfx_name)
+            if sfx_path and sfx_path.exists():
+                inputs.extend(["-i", str(sfx_path)])
+                lbl = f"s{input_idx}"
+                filter_parts.append(f"[{input_idx}:a]adelay={cursor_ms}|{cursor_ms},volume=0.35[{lbl}];")
+                mix_labels.append(f"[{lbl}]")
+                input_idx += 1
+
+            cursor_ms += dur_ms
+
+        if not mix_labels:
+            shutil.copy2(silent_mp4, final_mp4)
+            return
+
+        filter_complex = (
+            "".join(filter_parts)
+            + f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:normalize=0[aout]"
+        )
+        cmd = [
+            self.ffmpeg_bin,
+            *inputs,
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "0:v",
+            "-map",
+            "[aout]",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(final_mp4),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError(f"FFmpeg audio mix failed:\n{res.stderr}")
+
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+service = WebStudioService(ROOT_DIR)
+app = FastAPI(title="StoryForge Web Studio")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+app.mount("/media", StaticFiles(directory=str(ROOT_DIR / "output")), name="media")
+app.mount("/ai-videos", StaticFiles(directory=str(service.ai_videos_dir)), name="ai_videos")
+app.mount("/cc0-props", StaticFiles(directory=str(ROOT_DIR / "assets" / "props")), name="cc0_props")
+
+
+@app.get("/api/projects")
+def list_projects() -> dict[str, Any]:
+    ai_videos = sorted(
+        [
+            {
+                "name": p.name,
+                "path": str(p),
+                "url": f"/ai-videos/{p.name}",
+                "size_kb": p.stat().st_size // 1024,
+            }
+            for p in service.ai_videos_dir.glob("*.mp4")
+        ],
+        key=lambda x: x["name"].lower(),
+    )
+    return {"ai_videos_dir": str(service.ai_videos_dir), "videos": ai_videos}
+
+
+@app.post("/api/upload-image")
+async def upload_image(file: UploadFile = File(...)) -> dict[str, str]:
+    ext = Path(file.filename or "image.png").suffix or ".png"
+    safe_name = f"img_{int(time.time() * 1000)}{ext}"
+    dest = service.uploads_dir / safe_name
+    dest.write_bytes(await file.read())
+    return {"url": f"/media/uploads/{safe_name}", "name": file.filename or safe_name}
+
+
+@app.post("/api/preview-plan")
+async def preview_plan(
+    prompt: str = Form(...),
+    style: str = Form("stickman_story"),
+    duration_sec: int = Form(45),
+    aspect_ratio: str = Form("auto"),
+    voice: str = Form("en-US-AndrewNeural"),
+    reference: Optional[UploadFile] = File(None),
+) -> dict[str, Any]:
+    ref_bytes = await reference.read() if reference else None
+    ref_mime = reference.content_type if reference else None
+
+    director = GeminiWebDirector()
+    try:
+        plan = director.direct(
+            prompt=prompt,
+            style=style,
+            duration_sec=duration_sec,
+            aspect_ratio=aspect_ratio,
+            reference_image_bytes=ref_bytes,
+            reference_mime=ref_mime,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    slug = service._slugify(plan.get("title", "story")) + f"_{int(time.time())}"
+    project_dir = service.output_dir / slug
+    project_dir.mkdir(parents=True, exist_ok=True)
+    timings = await service.synthesize_with_timings(plan, project_dir, voice)
+
+    return {"project_id": slug, "plan": plan, "timings": timings}
+
+
+@app.post("/api/render-plan")
+def render_plan(req: RenderPlanRequest) -> dict[str, Any]:
+    slug = service._slugify(req.plan.get("title", "story")) + f"_{int(time.time())}"
+    project_dir = service.output_dir / slug
+    project_dir.mkdir(parents=True, exist_ok=True)
+
+    timings = asyncio.run(
+        service.synthesize_with_timings(req.plan, project_dir, req.voice)
+    )
+    result = service.render_remotion_and_mix(req.plan, timings, project_dir)
+    return {"plan": req.plan, "timings": timings, **result}
+
+
+@app.get("/api/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+dist_dir = ROOT_DIR / "studio" / "dist"
+if dist_dir.exists():
+    app.mount("/", StaticFiles(directory=str(dist_dir), html=True), name="ui")
