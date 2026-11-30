@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from python.codegen_director import CodeGenDirector
+from python.config import is_veo_enabled
 from python.director import GeminiWebDirector
 from python.edge_tts_provider import EdgeTTSProvider
 from python.prompt_refiner import PromptRefiner
@@ -100,8 +101,22 @@ class WebStudioService:
         return bundle_dir
 
     def _detect_fast_concurrency(self) -> int:
+        # Cap headless Chromium workers to 2-3 on 15GB/integrated-GPU laptops to avoid RAM spikes
         cores = os.cpu_count() or 4
-        return max(2, min(8, cores // 2))
+        return max(2, min(3, cores // 4))
+
+    def _prune_old_projects(self, keep_latest: int = 10) -> None:
+        """Prevents unbounded disk growth in output/studio/ while keeping Videos/AI Videos intact."""
+        try:
+            dirs = sorted(
+                [p for p in self.output_dir.iterdir() if p.is_dir()],
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            for stale in dirs[keep_latest:]:
+                shutil.rmtree(stale, ignore_errors=True)
+        except Exception:
+            pass
 
     def render_fast_rust(
         self, plan: dict[str, Any], voice: str, project_dir: Path
@@ -174,6 +189,7 @@ class WebStudioService:
             cwd=str(self.root_dir),
             capture_output=True,
             text=True,
+            timeout=120,
         )
         if res.returncode != 0:
             raise RuntimeError(f"Rust native render failed:\n{res.stderr}\n{res.stdout}")
@@ -223,11 +239,13 @@ class WebStudioService:
             f"--concurrency={concurrency}",
             "--overwrite",
         ]
-        res = subprocess.run(cmd, cwd=str(self.studio_dir), capture_output=True, text=True)
+        res = subprocess.run(cmd, cwd=str(self.studio_dir), capture_output=True, text=True, timeout=300)
         if res.returncode != 0:
             raise RuntimeError(f"Remotion render failed:\n{res.stderr}\n{res.stdout}")
 
         self._mix_audio_with_ffmpeg(plan, timings, silent_mp4, final_mp4)
+        silent_mp4.unlink(missing_ok=True)
+        self._prune_old_projects()
 
         slug = self._slugify(plan.get("title", "story"))
         dest = self.ai_videos_dir / f"{slug}.mp4"
@@ -302,7 +320,7 @@ class WebStudioService:
             "-shortest",
             str(final_mp4),
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True)
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         if res.returncode != 0:
             raise RuntimeError(f"FFmpeg audio mix failed:\n{res.stderr}")
 
@@ -359,16 +377,17 @@ async def preview_plan(
     ref_bytes = await reference.read() if reference else None
     ref_mime = reference.content_type if reference else None
 
-    refined_prompt = PromptRefiner().refine(prompt)
+    refined_prompt = await asyncio.to_thread(PromptRefiner().refine, prompt)
     director = GeminiWebDirector()
     try:
-        plan = director.direct(
-            prompt=refined_prompt,
-            style=style,
-            duration_sec=duration_sec,
-            aspect_ratio=aspect_ratio,
-            reference_image_bytes=ref_bytes,
-            reference_mime=ref_mime,
+        plan = await asyncio.to_thread(
+            director.direct,
+            refined_prompt,
+            style,
+            duration_sec,
+            aspect_ratio,
+            ref_bytes,
+            ref_mime,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
@@ -399,112 +418,162 @@ def render_plan(req: RenderPlanRequest) -> dict[str, Any]:
     return {"plan": req.plan, "timings": timings, "engine": "remotion", **result}
 
 
-@app.post("/api/generate-codegen")
-async def generate_codegen(
+@app.post("/api/create-hybrid")
+async def create_hybrid(
     prompt: str = Form(...),
     voice: str = Form("en-US-AndrewNeural"),
+    reference: Optional[UploadFile] = File(None),
 ) -> dict[str, Any]:
-    """Claude-Edit style: refines prompt -> writes bespoke Remotion TSX + tsc self-repair -> MP4."""
-    refined_prompt = PromptRefiner().refine(prompt)
-    director = CodeGenDirector(service.studio_dir)
+    """
+    Unified Auto-Hybrid Pipeline (all engines working together):
+    1. PromptRefiner auto-upgrades short/casual prompts into a strict multi-beat brief.
+    2. Optional Gemini Veo cloud clip if ENABLE_VEO=1 is enabled in .env.
+    3. CodeGenDirector generates bespoke topic-specific Remotion TSX + tsc self-repair.
+    4. Edge-TTS synthesizes voiceover + speech-safe millisecond word timings.
+    5. Renders MP4 with memory-safe concurrency, mixes SFX/audio, cleans temp files,
+       and saves to Videos\\AI Videos. Falls back cleanly to Director + fast Rust if needed.
+    """
+    ref_bytes = await reference.read() if reference else None
+    ref_mime = reference.content_type if reference else None
+
+    refined_prompt = await asyncio.to_thread(PromptRefiner().refine, prompt)
+    engines_used: list[str] = ["prompt_refiner"]
+
+    # Optional cloud Veo clip when explicitly enabled on a Veo-capable key
+    if is_veo_enabled():
+        try:
+            slug_veo = f"veo_{int(time.time())}"
+            veo_dir = service.output_dir / slug_veo
+            veo_dir.mkdir(parents=True, exist_ok=True)
+            raw_mp4 = veo_dir / "veo_raw.mp4"
+            aspect = "16:9" if "16:9" in prompt or "landscape" in prompt.lower() else "9:16"
+            await asyncio.to_thread(
+                VeoVideoProvider().generate_clip, refined_prompt, raw_mp4, aspect
+            )
+            dest = service.ai_videos_dir / f"{slug_veo}.mp4"
+            shutil.copy2(raw_mp4, dest)
+            service._prune_old_projects()
+            return {
+                "engine": "hybrid_veo",
+                "engines_used": ["prompt_refiner", "gemini_veo"],
+                "refined_prompt": refined_prompt,
+                "project_mp4": f"/media/studio/{veo_dir.name}/veo_raw.mp4",
+                "ai_videos_path": str(dest),
+            }
+        except Exception:
+            # Seamlessly fall through to Code-Gen TSX so the user's render never fails
+            pass
+
+    # Primary: Claude-Style Code-Gen TSX for bespoke topic visuals
     try:
-        plan = director.generate_and_verify(refined_prompt)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        director = CodeGenDirector(service.studio_dir)
+        plan = await asyncio.to_thread(director.generate_and_verify, refined_prompt)
+        engines_used.append("codegen_tsx")
 
-    slug = service._slugify(plan.get("title", "custom_story")) + f"_{int(time.time())}"
-    project_dir = service.output_dir / slug
-    project_dir.mkdir(parents=True, exist_ok=True)
-    timings = await service.synthesize_with_timings(plan, project_dir, voice)
+        slug = service._slugify(plan.get("title", "hybrid_story")) + f"_{int(time.time())}"
+        project_dir = service.output_dir / slug
+        project_dir.mkdir(parents=True, exist_ok=True)
+        timings = await service.synthesize_with_timings(plan, project_dir, voice)
+        engines_used.append("edge_tts")
 
-    fps = int(plan.get("fps", 30))
-    total_frames = sum(
-        max(30, int(round(float(s.get("duration_sec", 5.0)) * fps)))
-        for s in plan.get("scenes", [])
-    )
-    props_path = project_dir / "custom_props.json"
-    props_path.write_text(
-        json.dumps(
-            {
-                "timings": timings,
-                "durationInFrames": max(90, total_frames),
-                "aspect_ratio": plan.get("aspect_ratio", "9:16"),
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
-    silent_mp4 = project_dir / "silent.mp4"
-    final_mp4 = project_dir / "output.mp4"
-    npx_bin = "npx.cmd" if os.name == "nt" else "npx"
-    concurrency = service._detect_fast_concurrency()
-
-    cmd = [
-        npx_bin,
-        "remotion",
-        "render",
-        "src/remotion/index.ts",
-        "CustomStoryComposition",
-        str(silent_mp4.resolve()),
-        "--props",
-        str(props_path.resolve()),
-        "--hardware-acceleration=if-possible",
-        "--image-format=jpeg",
-        "--jpeg-quality=85",
-        "--x264-preset=veryfast",
-        "--crf=21",
-        f"--concurrency={concurrency}",
-        "--overwrite",
-    ]
-    res = subprocess.run(cmd, cwd=str(service.studio_dir), capture_output=True, text=True)
-    if res.returncode != 0:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Custom Remotion render failed:\n{res.stderr[-1200:]}\n{res.stdout[-600:]}",
+        fps = int(plan.get("fps", 30))
+        total_frames = sum(
+            max(30, int(round(float(s.get("duration_sec", 5.0)) * fps)))
+            for s in plan.get("scenes", [])
+        )
+        props_path = project_dir / "custom_props.json"
+        props_path.write_text(
+            json.dumps(
+                {
+                    "timings": timings,
+                    "durationInFrames": max(90, total_frames),
+                    "aspect_ratio": plan.get("aspect_ratio", "9:16"),
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
         )
 
-    service._mix_audio_with_ffmpeg(plan, timings, silent_mp4, final_mp4)
-    dest = service.ai_videos_dir / f"{service._slugify(plan.get('title', 'custom'))}_{int(time.time())}.mp4"
-    shutil.copy2(final_mp4, dest)
+        silent_mp4 = project_dir / "silent.mp4"
+        final_mp4 = project_dir / "output.mp4"
+        npx_bin = "npx.cmd" if os.name == "nt" else "npx"
+        concurrency = service._detect_fast_concurrency()
 
-    return {
-        "plan": plan,
-        "engine": "codegen_tsx",
-        "project_mp4": f"/media/studio/{project_dir.name}/output.mp4",
-        "ai_videos_path": str(dest),
-    }
-
-
-@app.post("/api/generate-veo")
-async def generate_veo(
-    prompt: str = Form(...),
-    voice: str = Form("en-US-AndrewNeural"),
-) -> dict[str, Any]:
-    """Cloud AI video generation via Google Veo (zero local GPU needed)."""
-    slug = f"veo_{int(time.time())}"
-    project_dir = service.output_dir / slug
-    project_dir.mkdir(parents=True, exist_ok=True)
-    raw_mp4 = project_dir / "veo_raw.mp4"
-    aspect = "16:9" if "16:9" in prompt or "landscape" in prompt.lower() else "9:16"
-
-    refined_prompt = PromptRefiner().refine(prompt)
-    veo = VeoVideoProvider()
-    try:
-        veo.generate_clip(prompt=refined_prompt, output_mp4=raw_mp4, aspect_ratio=aspect)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Gemini Veo API error (requires Veo-enabled API key): {exc}",
+        cmd = [
+            npx_bin,
+            "remotion",
+            "render",
+            "src/remotion/index.ts",
+            "CustomStoryComposition",
+            str(silent_mp4.resolve()),
+            "--props",
+            str(props_path.resolve()),
+            "--hardware-acceleration=if-possible",
+            "--image-format=jpeg",
+            "--jpeg-quality=85",
+            "--x264-preset=veryfast",
+            "--crf=21",
+            f"--concurrency={concurrency}",
+            "--overwrite",
+        ]
+        res = await asyncio.to_thread(
+            subprocess.run,
+            cmd,
+            cwd=str(service.studio_dir),
+            capture_output=True,
+            text=True,
+            timeout=300,
         )
+        if res.returncode != 0:
+            raise RuntimeError(res.stderr[-1000:] or res.stdout[-600:])
 
-    dest = service.ai_videos_dir / f"{slug}.mp4"
-    shutil.copy2(raw_mp4, dest)
-    return {
-        "engine": "gemini_veo",
-        "project_mp4": f"/media/studio/{project_dir.name}/veo_raw.mp4",
-        "ai_videos_path": str(dest),
-    }
+        await asyncio.to_thread(
+            service._mix_audio_with_ffmpeg, plan, timings, silent_mp4, final_mp4
+        )
+        silent_mp4.unlink(missing_ok=True)
+        dest = (
+            service.ai_videos_dir
+            / f"{service._slugify(plan.get('title', 'story'))}_{int(time.time())}.mp4"
+        )
+        shutil.copy2(final_mp4, dest)
+        service._prune_old_projects()
+
+        return {
+            "plan": plan,
+            "timings": timings,
+            "refined_prompt": refined_prompt,
+            "engine": "auto_hybrid",
+            "engines_used": engines_used,
+            "project_mp4": f"/media/studio/{project_dir.name}/output.mp4",
+            "ai_videos_path": str(dest),
+        }
+    except Exception:
+        # Automatic Fallback: Director + fast native Rust renderer (never leaves user stuck)
+        web_dir = GeminiWebDirector()
+        plan = await asyncio.to_thread(
+            web_dir.direct,
+            refined_prompt,
+            "auto",
+            0,
+            "auto",
+            ref_bytes,
+            ref_mime,
+        )
+        slug = service._slugify(plan.get("title", "story")) + f"_{int(time.time())}"
+        project_dir = service.output_dir / slug
+        project_dir.mkdir(parents=True, exist_ok=True)
+        fast = await asyncio.to_thread(service.render_fast_rust, plan, voice, project_dir)
+        service._prune_old_projects()
+        if fast is not None:
+            return {
+                "plan": plan,
+                "timings": [],
+                "refined_prompt": refined_prompt,
+                "engine": "hybrid_rust_fallback",
+                "engines_used": ["prompt_refiner", "director", "rust_renderer"],
+                **fast,
+            }
+        raise HTTPException(status_code=500, detail="Hybrid render failed across all engines.")
 
 
 @app.get("/api/health")

@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ThreeCanvas } from "@remotion/three";
 import { useFrame, useThree } from "@react-three/fiber";
-import { Bloom, EffectComposer, Vignette } from "@react-three/postprocessing";
-import { interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { interpolate, spring, useVideoConfig } from "remotion";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { PresenterSpec, Prop3D, StoryScene, WordTiming } from "./types";
@@ -62,6 +61,17 @@ export const ThreeStage: React.FC<ThreeStageProps> = ({
   // Sculpted 3D rolling hill ridges (real 3D geometry for unmistakable camera orbit parallax)
   const nearRidgeGeo = useMemo(() => createSculptedRidgeGeometry(34, 10, 2.4, 0.35), []);
   const farRidgeGeo = useMemo(() => createSculptedRidgeGeometry(48, 14, 4.2, 0.22), []);
+
+  // Explicitly dispose GPU textures & geometries on unmount to prevent VRAM leaks
+  useEffect(() => {
+    return () => {
+      skyTex.dispose();
+      meadowTex.dispose();
+      foliageTex.dispose();
+      nearRidgeGeo.dispose();
+      farRidgeGeo.dispose();
+    };
+  }, [skyTex, meadowTex, foliageTex, nearRidgeGeo, farRidgeGeo]);
 
   const breeze = Math.sin(frame * 0.05) * 0.04;
 
@@ -204,12 +214,6 @@ export const ThreeStage: React.FC<ThreeStageProps> = ({
           scale={1.1}
         />
       )}
-
-      {/* Studio Post-Processing Chain (multisampling=0 for fast headless WebGL render) */}
-      <EffectComposer multisampling={0}>
-        <Bloom luminanceThreshold={0.95} mipmapBlur intensity={0.4} radius={0.55} />
-        <Vignette offset={0.28} darkness={0.35} />
-      </EffectComposer>
     </ThreeCanvas>
   );
 };
@@ -315,11 +319,13 @@ const Cc0GltfProp: React.FC<{
 
   useEffect(() => {
     let active = true;
+    let loadedRoot: THREE.Group | null = null;
     const loader = new GLTFLoader();
     loader.load(
       url,
       (gltf) => {
         if (!active) return;
+        loadedRoot = gltf.scene;
         gltf.scene.traverse((child) => {
           if ((child as THREE.Mesh).isMesh) {
             child.castShadow = true;
@@ -333,6 +339,16 @@ const Cc0GltfProp: React.FC<{
     );
     return () => {
       active = false;
+      if (loadedRoot) {
+        loadedRoot.traverse((child) => {
+          const mesh = child as THREE.Mesh;
+          if (mesh.isMesh) {
+            mesh.geometry?.dispose();
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            mats.forEach((m) => m?.dispose?.());
+          }
+        });
+      }
     };
   }, [url]);
 
@@ -385,10 +401,23 @@ const InkCharacterRig: React.FC<{
     ? "mid"
     : "closed";
 
-  const texture = useMemo(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 512;
-    canvas.height = 768;
+  // Reuse ONE persistent canvas + ONE GPU texture across all frames (prevents ~1GB VRAM leak!)
+  const { canvas, texture } = useMemo(() => {
+    const c = document.createElement("canvas");
+    c.width = 512;
+    c.height = 768;
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return { canvas: c, texture: t };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      texture.dispose();
+    };
+  }, [texture]);
+
+  useMemo(() => {
     const ctx = canvas.getContext("2d")!;
     ctx.clearRect(0, 0, 512, 768);
 
@@ -582,11 +611,8 @@ const InkCharacterRig: React.FC<{
 
     ctx.restore();
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  }, [beatMode, animStep, isWalking, isBlink, mouthState, spec.pose, spec.expression]);
+    texture.needsUpdate = true;
+  }, [canvas, texture, beatMode, animStep, isWalking, isBlink, mouthState, spec.pose, spec.expression]);
 
   const enter = spring({ frame, fps, config: { damping: 14, stiffness: 120 } });
 

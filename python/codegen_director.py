@@ -6,7 +6,9 @@ import subprocess
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
+
+from python.config import get_gemini_api_key
 
 
 class CodeGenDirector:
@@ -44,22 +46,8 @@ STRICT RULES FOR `tsx_code`:
         self.model = model
         self.target_tsx = studio_dir / "src" / "remotion" / "CustomGeneratedScene.tsx"
 
-    def _load_api_key(self) -> str:
-        key = os.environ.get("GEMINI_API_KEY", "").strip()
-        if key:
-            return key
-        env_path = Path(".env")
-        if env_path.exists():
-            for line in env_path.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if line.startswith("GEMINI_API_KEY="):
-                    val = line.split("=", 1)[1].strip().strip('"').strip("'")
-                    if val:
-                        return val
-        raise RuntimeError("GEMINI_API_KEY not found in environment or .env")
-
     def _call_gemini(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
-        api_key = self._load_api_key()
+        api_key = get_gemini_api_key()
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
             f"{self.model}:generateContent?key={api_key}"
@@ -94,6 +82,7 @@ STRICT RULES FOR `tsx_code`:
             cwd=str(self.studio_dir),
             capture_output=True,
             text=True,
+            timeout=60,
         )
         return res.returncode == 0, (res.stdout + "\n" + res.stderr).strip()
 

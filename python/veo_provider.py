@@ -4,7 +4,8 @@ import os
 import subprocess
 import time
 from pathlib import Path
-from typing import Any, Optional
+
+from python.config import get_gemini_api_key
 
 
 class VeoVideoProvider:
@@ -15,20 +16,6 @@ class VeoVideoProvider:
 
     def __init__(self, model: str = "veo-2.0-generate-001") -> None:
         self.model = model
-
-    def _load_api_key(self) -> str:
-        key = os.environ.get("GEMINI_API_KEY", "").strip()
-        if key:
-            return key
-        env_path = Path(".env")
-        if env_path.exists():
-            for line in env_path.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if line.startswith("GEMINI_API_KEY="):
-                    val = line.split("=", 1)[1].strip().strip('"').strip("'")
-                    if val:
-                        return val
-        raise RuntimeError("GEMINI_API_KEY not found in environment or .env")
 
     def generate_clip(
         self,
@@ -42,7 +29,7 @@ class VeoVideoProvider:
         except ImportError as exc:
             raise RuntimeError("google-genai package is not installed") from exc
 
-        api_key = self._load_api_key()
+        api_key = get_gemini_api_key()
         client = genai.Client(api_key=api_key)
 
         operation = client.models.generate_videos(
