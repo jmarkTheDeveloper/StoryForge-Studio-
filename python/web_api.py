@@ -547,7 +547,8 @@ async def create_hybrid(
             "project_mp4": f"/media/studio/{project_dir.name}/output.mp4",
             "ai_videos_path": str(dest),
         }
-    except Exception:
+    except Exception as exc:
+        print(f"[Auto-Hybrid] CodeGen TSX failed, falling back to Rust renderer: {exc}", flush=True)
         # Automatic Fallback: Director + fast native Rust renderer (never leaves user stuck)
         web_dir = GeminiWebDirector()
         plan = await asyncio.to_thread(

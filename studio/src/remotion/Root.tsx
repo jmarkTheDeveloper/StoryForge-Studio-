@@ -1,6 +1,6 @@
 import React from "react";
 import { Composition } from "remotion";
-import { CustomGeneratedScene, type CustomSceneProps } from "./CustomGeneratedScene";
+import { CustomGeneratedScene } from "./CustomGeneratedScene";
 import { StoryComposition } from "./StoryComposition";
 import type { StoryCompositionProps } from "./types";
 
@@ -70,7 +70,7 @@ export const RemotionRoot: React.FC = () => {
           { timings: [], durationInFrames: 300, aspect_ratio: "9:16" } as Record<string, unknown>
         }
         calculateMetadata={({ props }) => {
-          const typed = props as unknown as CustomSceneProps;
+          const typed = props as { aspect_ratio?: string; durationInFrames?: number };
           const isLandscape = typed.aspect_ratio === "16:9";
           return {
             durationInFrames: Math.max(60, Number(typed.durationInFrames) || 300),
