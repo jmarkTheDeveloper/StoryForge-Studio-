@@ -46,7 +46,7 @@ Output ONLY valid JSON matching this schema:
         "expression": "happy" | "curious" | "excited"
       },
       "props_3d": [
-        { "kind": "plant" | "sun" | "water" | "molecule" | "crystal", "label": "Short Label", "color": "#4ADE80", "position": [1.4, 0.4, 0], "scale": 1.1, "trigger_word": "spoken keyword" }
+        { "kind": "rocket" | "planet" | "coffee" | "clock" | "coin" | "screen" | "book" | "sun" | "plant" | "water" | "molecule" | "crystal", "label": "Short Label", "color": "#38BDF8", "position": [1.4, 0.4, 0], "scale": 1.0, "trigger_word": "spoken keyword" }
       ],
       "camera": { "shot": "wide" | "medium" | "close_up", "movement": "slow_dolly_in" | "pan_right" | "pan_left" | "crane_down" | "orbit_subtle" },
       "trigger_word": "keyword from narration for camera cut",
@@ -57,7 +57,8 @@ Output ONLY valid JSON matching this schema:
 
 CRITICAL RULES:
 - ALWAYS default `style` to `"three_25d"` unless the user explicitly asks for 2D/8-bit.
-- Every scene MUST include 1 to 2 topic-accurate `props_3d` items with crisp `label`s (e.g. if the prompt mentions a plant, sun, water, CO2, glucose, or oxygen, include `"plant"`, `"sun"`, `"water"`, `"molecule"`, `"crystal"` across the scenes!).
+- Match the `environment` and `props_3d` STRICTLY to the user's actual topic! (e.g., use `space_station` + `rocket`/`planet` for space, `modern_office` + `coffee`/`screen`/`clock` for tech/work/caffeine, `science_lab` + `molecule`/`crystal` for chemistry/biology, `illustrated_green_garden` + `plant`/`sun` ONLY for nature/botany).
+- Make every story original, surprising, and distinct—never reuse generic templates or unrelated props.
 - Vary `presenter.pose` across scenes so the character actively performs each beat.
 - Output raw JSON only, no markdown fences."""
 
@@ -136,7 +137,7 @@ CRITICAL RULES:
             "systemInstruction": {"parts": [{"text": self.SYSTEM_PROMPT}]},
             "contents": [{"role": "user", "parts": parts}],
             "generationConfig": {
-                "temperature": 0.45,
+                "temperature": 0.85,
                 "responseMimeType": "application/json",
             },
         }

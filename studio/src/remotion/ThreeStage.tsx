@@ -11,7 +11,7 @@ import {
   createFoliageClusterTexture,
   createMeadowGroundTexture,
 } from "./artSprites";
-import { Plant3D, SceneProp3D } from "./props3d";
+import { SceneProp3D } from "./props3d";
 
 interface ThreeStageProps {
   scene: StoryScene;
@@ -66,7 +66,6 @@ export const ThreeStage: React.FC<ThreeStageProps> = ({
   const breeze = Math.sin(frame * 0.05) * 0.04;
 
   const propsList: Prop3D[] = scene.props_3d ?? [];
-  const hasExplicitPlant = propsList.some((p) => p.kind === "plant");
 
   const envTheme = useMemo(() => {
     switch (scene.environment) {
@@ -172,16 +171,7 @@ export const ThreeStage: React.FC<ThreeStageProps> = ({
         />
       )}
 
-      {/* Grounded 3D Potted Plant Anchor (keeps consistent 3D subject across beats) */}
-      {!hasExplicitPlant && (
-        <Plant3D
-          position={[isPortrait ? 0.95 : 1.55, -1.25, 0.1]}
-          scale={isPortrait ? 0.9 : 1.05}
-          frame={frame}
-        />
-      )}
-
-      {/* Real 3D Multi-Part Scene Props (No 2D text pills) */}
+      {/* Real 3D Multi-Part Scene Props (topic-driven, never hardcoded) */}
       {propsList.slice(0, 3).map((prop, idx) => {
         const needle = (prop.trigger_word || "").toLowerCase();
         const hit = needle ? words.find((w) => w.word.toLowerCase().includes(needle)) : undefined;
@@ -199,12 +189,21 @@ export const ThreeStage: React.FC<ThreeStageProps> = ({
         );
       })}
 
-      {/* Real CC0 3D Environmental Prop (KayKit GLTF) */}
-      <Cc0GltfProp
-        url="/cc0-props/kaykit/cactus_medium_A.gltf"
-        position={[isPortrait ? 2.1 : 3.5, -1.25, -2.4]}
-        scale={0.85}
-      />
+      {/* Environment-Matched CC0 3D Prop (only when it fits the scene's environment) */}
+      {scene.environment === "modern_office" && (
+        <Cc0GltfProp
+          url="/cc0-props/kaykit/lamp_table.gltf"
+          position={[isPortrait ? 2.1 : 3.4, -1.25, -2.2]}
+          scale={1.0}
+        />
+      )}
+      {scene.environment === "science_lab" && (
+        <Cc0GltfProp
+          url="/cc0-props/kaykit/book_set.gltf"
+          position={[isPortrait ? 2.0 : 3.3, -1.25, -2.0]}
+          scale={1.1}
+        />
+      )}
 
       {/* Studio Post-Processing Chain (multisampling=0 for fast headless WebGL render) */}
       <EffectComposer multisampling={0}>

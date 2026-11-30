@@ -26,6 +26,16 @@ pub fn draw_scene_objects(
             draw_water_stream(pixmap, 755.0 + cam.parallax_mid, 960.0, local_t, ink);
         } else if kind.contains("glucose") || kind.contains("sugar") || kind.contains("crystal") {
             draw_glucose_ring(pixmap, ox, 860.0, local_t, ink);
+        } else if kind.contains("rocket") {
+            draw_rocket_object(pixmap, ox, 920.0, local_t, ink);
+        } else if kind.contains("planet") {
+            draw_planet_object(pixmap, ox, 840.0, local_t, ink);
+        } else if kind.contains("coffee") || kind.contains("mug") {
+            draw_coffee_object(pixmap, ox, 1180.0, local_t, ink);
+        } else if kind.contains("screen") || kind.contains("book") {
+            draw_screen_object(pixmap, ox, 900.0, local_t, ink);
+        } else if kind.contains("clock") || kind.contains("coin") {
+            draw_clock_object(pixmap, ox, 860.0, local_t, ink);
         } else {
             draw_molecule_object(pixmap, ox, 840.0 + (idx as f32) * 70.0, local_t, ink);
         }
@@ -186,6 +196,98 @@ fn draw_molecule_object(pixmap: &mut Pixmap, cx: f32, cy: f32, local_t: f32, ink
     }
     if let Some(mid) = PathBuilder::from_circle(cx, cy + bob, 40.0) {
         fill_and_outline(pixmap, &mid, Color::from_rgba8(51, 65, 85, 255), ink, 7.0);
+    }
+}
+
+fn draw_rocket_object(pixmap: &mut Pixmap, cx: f32, cy: f32, local_t: f32, ink: Color) {
+    let lift = (local_t * 7.0).sin() * 24.0;
+    let y = cy + lift;
+    // Exhaust flame
+    let mut flame = PathBuilder::new();
+    flame.move_to(cx - 32.0, y + 110.0);
+    flame.line_to(cx + 32.0, y + 110.0);
+    flame.line_to(cx, y + 195.0 + (local_t * 25.0).sin() * 14.0);
+    flame.close();
+    if let Some(p) = flame.finish() {
+        fill_path(pixmap, &p, Color::from_rgba8(250, 204, 21, 240));
+    }
+    // Fuselage
+    if let Some(body) = Rect::from_xywh(cx - 48.0, y - 90.0, 96.0, 200.0) {
+        let p = PathBuilder::from_rect(body);
+        fill_and_outline(pixmap, &p, Color::from_rgba8(248, 250, 252, 255), ink, 9.0);
+    }
+    // Nose cone
+    let mut nose = PathBuilder::new();
+    nose.move_to(cx - 48.0, y - 90.0);
+    nose.line_to(cx + 48.0, y - 90.0);
+    nose.line_to(cx, y - 185.0);
+    nose.close();
+    if let Some(p) = nose.finish() {
+        fill_and_outline(pixmap, &p, Color::from_rgba8(239, 68, 68, 255), ink, 9.0);
+    }
+    // Window
+    if let Some(win) = PathBuilder::from_circle(cx, y - 20.0, 26.0) {
+        fill_and_outline(pixmap, &win, Color::from_rgba8(56, 189, 248, 255), ink, 7.0);
+    }
+}
+
+fn draw_planet_object(pixmap: &mut Pixmap, cx: f32, cy: f32, local_t: f32, ink: Color) {
+    let bob = (local_t * 4.0).sin() * 16.0;
+    if let Some(ring) = make_ellipse(cx, cy + bob, 165.0, 42.0) {
+        stroke_path(pixmap, &ring, Color::from_rgba8(253, 230, 138, 230), 18.0);
+    }
+    if let Some(body) = PathBuilder::from_circle(cx, cy + bob, 98.0) {
+        fill_and_outline(pixmap, &body, Color::from_rgba8(56, 189, 248, 255), ink, 9.0);
+    }
+}
+
+fn draw_coffee_object(pixmap: &mut Pixmap, cx: f32, base_y: f32, local_t: f32, ink: Color) {
+    // Steam wisps
+    let wisp = (local_t * 5.0).sin() * 16.0;
+    for dx in [-24.0, 24.0] {
+        let mut s = PathBuilder::new();
+        s.move_to(cx + dx, base_y - 165.0);
+        s.quad_to(cx + dx + wisp, base_y - 220.0, cx + dx - wisp, base_y - 265.0);
+        if let Some(p) = s.finish() {
+            stroke_path(pixmap, &p, Color::from_rgba8(255, 255, 255, 160), 8.0);
+        }
+    }
+    // Mug handle
+    if let Some(h) = PathBuilder::from_circle(cx + 74.0, base_y - 75.0, 38.0) {
+        stroke_path(pixmap, &h, ink, 20.0);
+        stroke_path(pixmap, &h, Color::from_rgba8(248, 250, 252, 255), 10.0);
+    }
+    // Mug body
+    if let Some(r) = Rect::from_xywh(cx - 68.0, base_y - 150.0, 136.0, 150.0) {
+        let p = PathBuilder::from_rect(r);
+        fill_and_outline(pixmap, &p, Color::from_rgba8(248, 250, 252, 255), ink, 9.0);
+    }
+}
+
+fn draw_screen_object(pixmap: &mut Pixmap, cx: f32, cy: f32, local_t: f32, ink: Color) {
+    let bob = (local_t * 4.0).sin() * 12.0;
+    if let Some(frame) = Rect::from_xywh(cx - 120.0, cy - 82.0 + bob, 240.0, 164.0) {
+        let p = PathBuilder::from_rect(frame);
+        fill_and_outline(pixmap, &p, Color::from_rgba8(30, 41, 59, 255), ink, 9.0);
+    }
+    if let Some(inner) = Rect::from_xywh(cx - 102.0, cy - 64.0 + bob, 204.0, 128.0) {
+        let p = PathBuilder::from_rect(inner);
+        fill_path(pixmap, &p, Color::from_rgba8(56, 189, 248, 255));
+    }
+}
+
+fn draw_clock_object(pixmap: &mut Pixmap, cx: f32, cy: f32, local_t: f32, ink: Color) {
+    if let Some(face) = PathBuilder::from_circle(cx, cy, 94.0) {
+        fill_and_outline(pixmap, &face, Color::from_rgba8(254, 249, 195, 255), ink, 10.0);
+    }
+    let ang = local_t * 6.0;
+    let mut hand = PathBuilder::new();
+    hand.move_to(cx, cy);
+    hand.line_to(cx + ang.cos() * 62.0, cy + ang.sin() * 62.0);
+    hand.move_to(cx, cy);
+    hand.line_to(cx, cy - 46.0);
+    if let Some(p) = hand.finish() {
+        stroke_path(pixmap, &p, ink, 10.0);
     }
 }
 

@@ -5,7 +5,22 @@ export interface PresenterSpec {
 }
 
 export interface Prop3D {
-  kind: "sun" | "plant" | "water" | "molecule" | "crystal" | "ring" | "box";
+  kind:
+    | "sun"
+    | "plant"
+    | "water"
+    | "molecule"
+    | "crystal"
+    | "rocket"
+    | "planet"
+    | "coffee"
+    | "mug"
+    | "clock"
+    | "coin"
+    | "screen"
+    | "book"
+    | "ring"
+    | "box";
   label?: string;
   color?: string;
   position: [number, number, number];

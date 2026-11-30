@@ -363,6 +363,113 @@ export const SceneProp3D: React.FC<{
       />
     );
   }
+  if (prop.kind === "rocket") {
+    const lift = Math.sin(frame * 0.08) * 0.18;
+    return (
+      <group
+        position={[isPortrait ? 1.05 : 1.7, 0.35 + lift, 0.25]}
+        scale={[baseScale, baseScale, baseScale]}
+        rotation={[0, frame * 0.02, -0.18]}
+      >
+        <mesh castShadow>
+          <cylinderGeometry args={[0.32, 0.36, 1.45, 20]} />
+          <meshStandardMaterial color="#F8FAFC" roughness={0.35} metalness={0.2} />
+        </mesh>
+        <mesh position={[0, 1.02, 0]} castShadow>
+          <coneGeometry args={[0.32, 0.62, 20]} />
+          <meshStandardMaterial color="#EF4444" roughness={0.4} />
+        </mesh>
+        <mesh position={[0, 0.2, 0.31]}>
+          <cylinderGeometry args={[0.14, 0.14, 0.05, 16]} />
+          <meshStandardMaterial color="#38BDF8" emissive="#0284C7" emissiveIntensity={0.5} />
+        </mesh>
+        <mesh position={[0, -0.95, 0]}>
+          <coneGeometry args={[0.24, 0.55, 16]} />
+          <meshStandardMaterial color="#FACC15" emissive="#F97316" emissiveIntensity={1.1} />
+        </mesh>
+      </group>
+    );
+  }
+  if (prop.kind === "planet") {
+    return (
+      <group
+        position={[isPortrait ? 1.0 : 1.75, 0.95 + floatY, 0.2]}
+        scale={[baseScale, baseScale, baseScale]}
+        rotation={[0.28, frame * 0.015, 0.12]}
+      >
+        <mesh castShadow>
+          <dodecahedronGeometry args={[0.68, 3]} />
+          <meshStandardMaterial color={prop.color ?? "#38BDF8"} roughness={0.55} />
+        </mesh>
+        <mesh rotation={[Math.PI / 2.2, 0, 0]}>
+          <torusGeometry args={[1.05, 0.09, 10, 40]} />
+          <meshStandardMaterial color="#FDE68A" roughness={0.45} />
+        </mesh>
+      </group>
+    );
+  }
+  if (prop.kind === "coffee" || prop.kind === "mug") {
+    return (
+      <group
+        position={[isPortrait ? 1.0 : 1.65, -0.55, 0.3]}
+        scale={[baseScale, baseScale, baseScale]}
+        rotation={[0, frame * 0.018, 0]}
+      >
+        <mesh castShadow>
+          <cylinderGeometry args={[0.48, 0.42, 0.95, 24]} />
+          <meshStandardMaterial color={prop.color ?? "#F8FAFC"} roughness={0.35} />
+        </mesh>
+        <mesh position={[0, 0.44, 0]}>
+          <cylinderGeometry args={[0.42, 0.42, 0.08, 24]} />
+          <meshStandardMaterial color="#451A03" roughness={0.25} />
+        </mesh>
+        <mesh position={[0.48, 0.02, 0]} rotation={[0, 0, -Math.PI / 2]}>
+          <torusGeometry args={[0.24, 0.06, 12, 24, Math.PI]} />
+          <meshStandardMaterial color={prop.color ?? "#F8FAFC"} roughness={0.35} />
+        </mesh>
+      </group>
+    );
+  }
+  if (prop.kind === "clock" || prop.kind === "coin") {
+    return (
+      <group
+        position={[isPortrait ? 1.0 : 1.65, 0.8 + floatY, 0.35]}
+        scale={[baseScale, baseScale, baseScale]}
+        rotation={[0, frame * 0.03, 0]}
+      >
+        <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
+          <cylinderGeometry args={[0.68, 0.68, 0.16, 28]} />
+          <meshStandardMaterial
+            color={prop.color ?? "#FACC15"}
+            roughness={0.28}
+            metalness={0.55}
+          />
+        </mesh>
+      </group>
+    );
+  }
+  if (prop.kind === "screen" || prop.kind === "book") {
+    return (
+      <group
+        position={[isPortrait ? 1.0 : 1.65, 0.65 + floatY, 0.3]}
+        scale={[baseScale, baseScale, baseScale]}
+        rotation={[0, -0.3 + Math.sin(frame * 0.03) * 0.15, 0]}
+      >
+        <mesh castShadow>
+          <boxGeometry args={[1.35, 0.9, 0.12]} />
+          <meshStandardMaterial color="#1E293B" roughness={0.4} metalness={0.3} />
+        </mesh>
+        <mesh position={[0, 0, 0.07]}>
+          <planeGeometry args={[1.2, 0.75]} />
+          <meshStandardMaterial
+            color={prop.color ?? "#38BDF8"}
+            emissive={prop.color ?? "#0284C7"}
+            emissiveIntensity={0.45}
+          />
+        </mesh>
+      </group>
+    );
+  }
   return (
     <Molecule3D
       kind={prop.kind === "crystal" ? "crystal" : "molecule"}
